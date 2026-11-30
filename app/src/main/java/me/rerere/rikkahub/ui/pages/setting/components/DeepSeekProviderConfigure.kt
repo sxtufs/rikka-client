@@ -244,38 +244,50 @@ private fun DeepSeekSignInDialog(
     LaunchedEffect(Unit) {
         var stalled = 0
         while (!captured) {
-            delay(1000)
+            delay(POLL_INTERVAL_MS)
             val view = webViewHolder.view ?: continue
             val state = view.probePage()
             if (state.token.isNotEmpty()) {
                 captured = true
                 verifying = false
+                CookieManager.getInstance().flush()
                 val cookie = DeepSeekSignInToken.cookieHeader(
                     CookieManager.getInstance().getCookie(DEEPSEEK_WEB_URL),
                 )
                 onToken(state.token, cookie)
                 break
             }
-            if (state.needsReload) {
-                stalled++
-                verifying = true
-                humanCheck = state.humanCheck
-                if (stalled >= STALLED_POLLS_BEFORE_RELOAD) {
+            when {
+                // 挑战页自己算完会刷新到目标页，这里不能 reload，否则每次都把题目打断重做。
+                state.wafChallenge -> {
                     stalled = 0
-                    reloads++
-                    if (reloads > MAX_PAGE_RELOADS) {
-                        verifying = false
-                        pageError = "chat.deepseek.com is not showing its sign-in page. Check your connection and Retry."
-                    } else {
-                        Log.d(TAG, "page not usable (waf=${state.wafChallenge}), reload #$reloads")
-                        view.reload()
+                    verifying = true
+                    humanCheck = true
+                }
+
+                state.isBlank -> {
+                    stalled++
+                    verifying = true
+                    humanCheck = false
+                    if (stalled >= STALLED_POLLS_BEFORE_RELOAD) {
+                        stalled = 0
+                        reloads++
+                        if (reloads > MAX_PAGE_RELOADS) {
+                            verifying = false
+                            pageError = "chat.deepseek.com is not showing its sign-in page. Check your connection and Retry."
+                        } else {
+                            Log.d(TAG, "blank page, reload #$reloads")
+                            view.reload()
+                        }
                     }
                 }
-            } else {
-                stalled = 0
-                // 页面有 DOM 不一定画得出来（WAF 的验证页就是这样一片白），等到真正的登录表单出现再撤掉提示。
-                verifying = !state.loginForm
-                humanCheck = state.humanCheck && !state.loginForm
+
+                else -> {
+                    stalled = 0
+                    // 页面有 DOM 不一定画得出来（WAF 的验证页就是这样一片白），等到真正的登录表单出现再撤掉提示。
+                    verifying = !state.loginForm
+                    humanCheck = state.humanCheck && !state.loginForm
+                }
             }
         }
     }
@@ -416,8 +428,16 @@ private class DeepSeekWebViewHolder {
 }
 
 private const val TAG = "DeepSeekSignIn"
-private const val STALLED_POLLS_BEFORE_RELOAD = 3
-private const val MAX_PAGE_RELOADS = 6
+private const val POLL_INTERVAL_MS = 1500L
+private const val STALLED_POLLS_BEFORE_RELOAD = 8
+private const val MAX_PAGE_RELOADS = 3
+
+/**
+ * AWS WAF 会拿 UA 和浏览器指纹比对：WebView 默认 UA 带着 "; wv"、"Version/4.0" 和 Build/ 串，
+ * 挑战算不过去，服务器就一直回 202 的空白页。这里发一条和真机 Chrome 一致的 UA。
+ */
+private const val DEEPSEEK_WEB_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
 private suspend fun WebView.probePage(): DeepSeekPageState = suspendCancellableCoroutine { cont ->
     runCatching {
@@ -430,10 +450,10 @@ private suspend fun WebView.probePage(): DeepSeekPageState = suspendCancellableC
 }
 
 /**
- * 用应用内默认的 WebView 打开登录页。chat.deepseek.com 前面是 AWS WAF：没有 aws-waf-token cookie 时
- * 服务器回 202 和一张只跑 challenge.js 的空白页，所以这里只去掉 WebView 自己的 UA 标记
- * （"Version/4.0"、"; wv"），其余保持真实引擎，让挑战脚本能正常判定并通过；加载失败和卡在挑战页
- * 的情况都暴露到界面上，而不是只留一片白屏。
+ * 用应用内 WebView 打开登录页。chat.deepseek.com 没有 OAuth 回调，令牌只存在于页面 localStorage 的
+ * `userToken` 里，外部浏览器读不到，所以只能在自己的 WebView 里登录。它的前面是 AWS WAF：没有
+ * aws-waf-token cookie 时服务器回 202 和一张只跑 challenge.js 的空白页，默认 UA 带着 WebView 标记
+ * 会让挑战一直不过，所以这里发一条真机 Chrome 的 UA。
  */
 @SuppressLint("SetJavaScriptEnabled")
 private fun createDeepSeekWebView(
@@ -457,12 +477,9 @@ private fun createDeepSeekWebView(
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         settings.allowFileAccess = false
         settings.allowContentAccess = false
-        val defaultUa = settings.userAgentString
-        if (!defaultUa.isNullOrBlank()) {
-            settings.userAgentString = defaultUa
-                .replace("; wv", "")
-                .replace("Version/4.0 ", "")
-        }
+        Log.d(TAG, "default UA: ${settings.userAgentString}")
+        settings.userAgentString = DEEPSEEK_WEB_USER_AGENT
+        Log.d(TAG, "using UA: ${settings.userAgentString}")
 
         webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
