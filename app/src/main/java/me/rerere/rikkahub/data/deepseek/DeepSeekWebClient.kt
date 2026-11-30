@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.deepseek
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -23,6 +25,11 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.random.Random
+
+private const val MAX_EMPTY_ATTEMPTS = 3
+private const val MAX_BODY_SNIPPET = 2000
+private val RESPONSE_MESSAGE_ID = Regex("\"response_message_id\"\\s*:\\s*\"?(\\d+)\"?")
 
 class DeepSeekApiException(
     val httpStatus: Int,
@@ -47,6 +54,12 @@ class DeepSeekWebClient(
     private val client: OkHttpClient,
     private val json: Json,
 ) {
+    private val sessions = DeepSeekSessionCache()
+
+    private fun parentIdValue(id: String?): JsonElement {
+        if (id == null) return JsonNull
+        return id.toLongOrNull()?.let { JsonPrimitive(it) } ?: JsonPrimitive(id)
+    }
     suspend fun fetchProfile(token: String, cookie: String): DeepSeekProfile = withContext(Dispatchers.IO) {
         val bizData = request(token, cookie, "GET", "/api/v0/users/current")
         val user = bizData?.get("user")?.takeIf { it is JsonObject } ?: bizData
@@ -77,8 +90,12 @@ class DeepSeekWebClient(
     }
 
     /**
-     * 发送一轮提问并返回增量。网页接口没有多轮消息数组，历史由调用方拼进 [prompt]；
-     * 每次请求使用一个临时会话并在结束时删除，避免在账号的网页会话列表里留下痕迹。
+     * 发送一轮提问并返回增量。网页接口没有多轮消息数组，历史由调用方拼进 [prompt]。
+     *
+     * 传入 [sessionKey]（对话 id）时会复用同一个网页会话：只发送比上一轮多出来的尾部，并把上一轮的
+     * 回复 id 作为 parent_message_id，这样模型在服务端就能看到完整历史。每次重发整段历史会让网页接口
+     * 判定为脚本并限流（表现为空回复），而中途新建会话又会丢掉上下文。没有可复用的会话时退回临时会话，
+     * 发完即删。
      */
     fun completion(
         token: String,
@@ -87,55 +104,121 @@ class DeepSeekWebClient(
         modelType: String,
         thinkingEnabled: Boolean,
         searchEnabled: Boolean,
+        sessionKey: String? = null,
     ): Flow<DeepSeekStreamEvent> = flow {
-        val sessionId = createSession(token, cookie)
-        try {
-            val challenge = createPowChallenge(token, cookie)
-            val answer = DeepSeekPow.solve(challenge)
-            val body = buildJsonObject {
-                put("chat_session_id", sessionId)
-                put("parent_message_id", JsonNull)
-                put("model_type", modelType)
-                put("prompt", prompt)
-                put("ref_file_ids", JsonArray(emptyList()))
-                put("thinking_enabled", thinkingEnabled)
-                put("search_enabled", searchEnabled)
-                put("action", JsonNull)
-                put("preempt", false)
-            }
-            val request = requestBuilder(token, cookie, "POST", COMPLETION_PATH, body)
-                .header("x-ds-pow-response", powResponseHeader(challenge, answer))
-                .build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw response.toApiException()
+        var attempt = 0
+        var staleSessionRetried = false
+        while (true) {
+            var deltas = 0
+            var nonSseBody = ""
+            var responseMessageId: String? = null
+            val cached = sessionKey?.let { sessions.get(it) }
+            val reuse = canReuseSession(cached, prompt)
+            val sessionId = if (reuse) cached!!.sessionId else createSession(token, cookie)
+            val sentPrompt = if (reuse) prompt.substring(cached!!.sentPrompt.length).trimStart() else prompt
+            var keepSession = false
+            try {
+                val challenge = createPowChallenge(token, cookie)
+                val answer = DeepSeekPow.solve(challenge)
+                // 浏览器在拿到 pow 结果后会停几十到几百毫秒再发请求，紧密连发容易被当成脚本
+                delay(Random.nextLong(80, 320))
+                val body = buildJsonObject {
+                    put("chat_session_id", sessionId)
+                    put("parent_message_id", parentIdValue(if (reuse) cached!!.parentMessageId else null))
+                    put("model_type", modelType)
+                    put("prompt", sentPrompt)
+                    put("ref_file_ids", JsonArray(emptyList()))
+                    put("thinking_enabled", thinkingEnabled)
+                    put("search_enabled", searchEnabled)
+                    put("action", JsonNull)
+                    put("preempt", false)
                 }
-                val source = response.body.source()
-                val parser = DeepSeekPatchParser()
-                var event = ""
-                val dataLines = mutableListOf<String>()
-                while (true) {
-                    val line = source.readUtf8Line() ?: break
-                    if (line.isEmpty()) {
-                        if (dataLines.isNotEmpty()) {
-                            val payload = dataLines.joinToString("\n")
-                            dataLines.clear()
-                            val finished = handleFrame(event, payload, parser) { emit(it) }
-                            if (finished) return@use
+                val request = requestBuilder(token, cookie, "POST", COMPLETION_PATH, body)
+                    .header("x-ds-pow-response", powResponseHeader(challenge, answer))
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw response.toApiException()
+                    }
+                    val source = response.body.source()
+                    val parser = DeepSeekPatchParser()
+                    var event = ""
+                    var sawSse = false
+                    val dataLines = mutableListOf<String>()
+                    while (true) {
+                        val line = source.readUtf8Line() ?: break
+                        if (line.isEmpty()) {
+                            if (dataLines.isNotEmpty()) {
+                                val payload = dataLines.joinToString("\n")
+                                dataLines.clear()
+                                val finished = handleFrame(event, payload, parser) { chunk ->
+                                    if (chunk is DeepSeekStreamEvent.Delta) deltas++
+                                    emit(chunk)
+                                }
+                                if (finished) return@use
+                            }
+                            event = ""
+                            continue
                         }
-                        event = ""
-                        continue
+                        when {
+                            line.startsWith("event:") -> {
+                                event = line.removePrefix("event:").trim()
+                                sawSse = true
+                            }
+                            line.startsWith("data:") -> {
+                                val data = line.removePrefix("data:").trim()
+                                if (responseMessageId == null) {
+                                    responseMessageId = RESPONSE_MESSAGE_ID.find(data)?.groupValues?.get(1)
+                                }
+                                dataLines += data
+                                sawSse = true
+                            }
+                            nonSseBody.length < MAX_BODY_SNIPPET -> nonSseBody += line + "\n"
+                        }
                     }
-                    when {
-                        line.startsWith("event:") -> event = line.removePrefix("event:").trim()
-                        line.startsWith("data:") -> dataLines += line.removePrefix("data:").trim()
-                    }
+                    // 200 但不是 SSE：账号被静音、参数错误等情况会把错误放在普通 JSON 里返回
+                    if (!sawSse && nonSseBody.isNotBlank()) throw nonSseFailure(nonSseBody)
                 }
-                emit(DeepSeekStreamEvent.Done)
+                // 成功的一轮才把会话留在缓存里，下一轮只发新增的尾部
+                if (deltas > 0 && sessionKey != null && responseMessageId != null) {
+                    sessions.put(
+                        sessionKey,
+                        DeepSeekCachedSession(
+                            sessionId = sessionId,
+                            parentMessageId = responseMessageId,
+                            sentPrompt = prompt,
+                            updatedAt = System.currentTimeMillis(),
+                        ),
+                    )
+                    keepSession = true
+                }
+            } catch (e: Throwable) {
+                sessionKey?.let { sessions.remove(it) }
+                // 复用的会话可能已在服务端失效：丢掉缓存后用新会话把完整 prompt 再发一次
+                val retryable = reuse && !staleSessionRetried && e !is CancellationException &&
+                    (e !is DeepSeekApiException || e.httpStatus != 401 && e.httpStatus != 403)
+                if (retryable) {
+                    staleSessionRetried = true
+                    continue
+                }
+                throw e
+            } finally {
+                if (!keepSession) runCatching { deleteSession(token, cookie, sessionId) }
             }
-        } finally {
-            deleteSession(token, cookie, sessionId)
+            if (deltas > 0) break
+            sessionKey?.let { sessions.remove(it) }
+            // 服务端偶尔返回 200 且一个事件都不发（close 里 auto_resume），换新会话重试
+            attempt++
+            if (attempt >= MAX_EMPTY_ATTEMPTS) {
+                throw DeepSeekApiException(
+                    httpStatus = 200,
+                    message = "DeepSeek returned an empty reply three times. The account is probably rate limited; " +
+                        "wait a minute and try again.",
+                )
+            }
+            delay(600L * attempt)
         }
+        emit(DeepSeekStreamEvent.Done)
     }.flowOn(Dispatchers.IO)
 
     /** 返回 true 表示服务端已经结束本轮 */
@@ -145,10 +228,24 @@ class DeepSeekWebClient(
         parser: DeepSeekPatchParser,
         emit: suspend (DeepSeekStreamEvent) -> Unit,
     ): Boolean {
+        val data = runCatching { json.parseToJsonElement(payload) }.getOrNull()
+        if (data != null) {
+            val failure = deepSeekStreamFailure(event, data)
+            if (failure != null) throw DeepSeekApiException(200, message = failure.message)
+        } else if (event == "error") {
+            throw DeepSeekApiException(200, message = payload.ifBlank { "DeepSeek returned an error." })
+        }
         if (event == "close") return true
-        val data = runCatching { json.parseToJsonElement(payload) }.getOrNull() ?: return false
-        parser.apply(data).forEach { emit(it) }
+        if (data != null) parser.apply(data).forEach { emit(it) }
         return false
+    }
+
+    private fun nonSseFailure(raw: String): DeepSeekApiException {
+        val failure = deepSeekNonSseMessage(raw, json) ?: return DeepSeekApiException(
+            httpStatus = 200,
+            message = "Unexpected DeepSeek response: ${raw.trim().take(200)}",
+        )
+        return DeepSeekApiException(200, failure.code, failure.message)
     }
 
     private fun createPowChallenge(token: String, cookie: String): DeepSeekPowChallenge {
