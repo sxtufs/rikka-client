@@ -37,4 +37,14 @@ class DeepSeekSignInTokenTest {
         )
         assertEquals("", DeepSeekSignInToken.cookieHeader(null))
     }
+
+    @Test
+    fun `cookie names are extracted for expiry`() {
+        assertEquals(
+            listOf("ds_session_id", "smidV2", "__cf_bm"),
+            DeepSeekSignInToken.cookieNames("ds_session_id=abc; smidV2=xyz; __cf_bm=q=1"),
+        )
+        assertEquals(emptyList<String>(), DeepSeekSignInToken.cookieNames(null))
+        assertEquals(emptyList<String>(), DeepSeekSignInToken.cookieNames(""))
+    }
 }

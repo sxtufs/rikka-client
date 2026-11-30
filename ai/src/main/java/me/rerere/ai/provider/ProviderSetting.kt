@@ -386,7 +386,7 @@ sealed class ProviderSetting {
     data class DeepSeekWeb(
         override var id: Uuid = Uuid.random(),
         override var enabled: Boolean = false,
-        override var name: String = "DeepSeek",
+        override var name: String = "DeepSeek Web",
         override var models: List<Model> = emptyList(),
         override val customHeaders: List<CustomHeader> = emptyList(),
         @Transient override val builtIn: Boolean = true,

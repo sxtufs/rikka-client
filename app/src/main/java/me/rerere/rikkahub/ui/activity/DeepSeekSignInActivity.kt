@@ -14,6 +14,7 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.LinearLayout
@@ -109,6 +110,16 @@ class DeepSeekSignInActivity : ComponentActivity() {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(web, true)
         }
+        // 账号被移除后再次登录时，WebView 里还留着上一次的会话，网页会直接进旧账号。
+        // 每次打开登录页前先清掉 DeepSeek 的 cookie 和网页存储，保证从登录表单开始。
+        CookieManager.getInstance().let { manager ->
+            DeepSeekSignInToken.cookieNames(manager.getCookie(COOKIE_URL)).forEach { name ->
+                manager.setCookie(COOKIE_URL, "$name=; Max-Age=0; Path=/")
+                manager.setCookie(COOKIE_URL, "$name=; Max-Age=0; Path=/; Domain=.deepseek.com")
+            }
+            manager.flush()
+        }
+        WebStorage.getInstance().deleteAllData()
 
         val settings: WebSettings = web.settings
         settings.javaScriptEnabled = true

@@ -74,6 +74,33 @@ fun DeepSeekProviderConfigure(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        val canEnable = state.accounts.any { it.enabled && it.status != DeepSeekTokenStatus.INVALID }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    stringResource(R.string.deepseek_enable),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = if (canEnable) {
+                        stringResource(R.string.deepseek_round_robin_description)
+                    } else {
+                        stringResource(R.string.deepseek_sign_in_required)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = provider.enabled,
+                onCheckedChange = { onEdit(provider.copy(enabled = it)) },
+                enabled = provider.enabled || canEnable,
+            )
+        }
         if (state.accounts.isEmpty()) {
             Text(
                 text = stringResource(R.string.deepseek_accounts_empty),

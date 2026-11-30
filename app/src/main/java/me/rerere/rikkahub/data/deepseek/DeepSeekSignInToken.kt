@@ -44,4 +44,17 @@ object DeepSeekSignInToken {
             .filter { it.startsWith("ds_session_id=") || it.startsWith("smidV2=") }
             .joinToString("; ")
     }
+
+    /**
+     * `CookieManager.getCookie` 返回 `a=1; b=2`，这里取出 cookie 名，用来逐个过期删掉，
+     * 让每次打开登录页都是从登录表单开始，而不是直接进上一个账号。
+     */
+    fun cookieNames(rawCookie: String?): List<String> {
+        return rawCookie
+            .orEmpty()
+            .split(';')
+            .map { it.substringBefore('=').trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
 }

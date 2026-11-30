@@ -570,11 +570,11 @@ private fun ProviderSetting.typeName(): String = when (this) {
     is ProviderSetting.OpenAI -> "OpenAI"
     is ProviderSetting.Google -> "Google"
     is ProviderSetting.Claude -> "Claude"
-    is ProviderSetting.ChatGPT -> stringResource(R.string.setting_provider_page_type_subscription, "ChatGPT")
+    is ProviderSetting.ChatGPT -> "ChatGPT"
     is ProviderSetting.Codex -> "Codex"
-    is ProviderSetting.Grok -> stringResource(R.string.setting_provider_page_type_subscription, "Grok")
-    is ProviderSetting.DeepSeekWeb -> stringResource(R.string.setting_provider_page_type_subscription, "DeepSeek")
-    is ProviderSetting.GeminiOAuth -> "Gemini"
+    is ProviderSetting.Grok -> "Grok"
+    is ProviderSetting.DeepSeekWeb -> "DeepSeek Web"
+    is ProviderSetting.GeminiOAuth -> "Gemini OAuth"
 }
 
 @OptIn(ExperimentalFoundationApi::class, kotlin.ExperimentalStdlibApi::class)

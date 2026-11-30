@@ -17,6 +17,11 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import kotlin.uuid.Uuid
 
+internal fun deepSeekModelType(modelId: String): String = when (modelId) {
+    "deepseek-chat", "deepseek-reasoner" -> "default"
+    else -> modelId.ifBlank { "default" }
+}
+
 /**
  * 使用 chat.deepseek.com 网页账号（而非 platform API Key）的提供商。
  *
@@ -63,6 +68,7 @@ class DeepSeekProvider(
             token = account.token,
             cookie = account.cookie,
             prompt = prompt,
+            modelType = deepSeekModelType(params.model.modelId),
             thinkingEnabled = thinking,
             searchEnabled = false,
         )
@@ -139,6 +145,21 @@ class DeepSeekProvider(
                 modelId = "deepseek-reasoner",
                 displayName = "DeepSeek Reasoner",
                 abilities = listOf(ModelAbility.REASONING),
+            ),
+            Model(
+                modelId = "deepseek-v4-Pro",
+                displayName = "DeepSeek V4 Pro",
+                abilities = emptyList(),
+            ),
+            Model(
+                modelId = "deepseek-v4-flash",
+                displayName = "DeepSeek V4 Flash",
+                abilities = emptyList(),
+            ),
+            Model(
+                modelId = "deepseek-v4.1-flash",
+                displayName = "DeepSeek V4.1 Flash",
+                abilities = emptyList(),
             ),
         )
     }

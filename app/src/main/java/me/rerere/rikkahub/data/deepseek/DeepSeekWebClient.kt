@@ -84,6 +84,7 @@ class DeepSeekWebClient(
         token: String,
         cookie: String,
         prompt: String,
+        modelType: String,
         thinkingEnabled: Boolean,
         searchEnabled: Boolean,
     ): Flow<DeepSeekStreamEvent> = flow {
@@ -94,7 +95,7 @@ class DeepSeekWebClient(
             val body = buildJsonObject {
                 put("chat_session_id", sessionId)
                 put("parent_message_id", JsonNull)
-                put("model_type", "default")
+                put("model_type", modelType)
                 put("prompt", prompt)
                 put("ref_file_ids", JsonArray(emptyList()))
                 put("thinking_enabled", thinkingEnabled)
