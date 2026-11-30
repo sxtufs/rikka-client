@@ -68,6 +68,17 @@ class DeepSeekSignInActivity : ComponentActivity() {
         )
         bar.addView(
             TextView(this).apply {
+                text = getString(R.string.deepseek_refresh)
+                textSize = 14f
+                setPadding((12 * density).toInt(), 0, (12 * density).toInt(), 0)
+                setOnClickListener {
+                    status?.text = getString(R.string.deepseek_sign_in_checking)
+                    webView?.reload()
+                }
+            },
+        )
+        bar.addView(
+            TextView(this).apply {
                 text = "✕"
                 textSize = 20f
                 setPadding((16 * density).toInt(), 0, (16 * density).toInt(), 0)
