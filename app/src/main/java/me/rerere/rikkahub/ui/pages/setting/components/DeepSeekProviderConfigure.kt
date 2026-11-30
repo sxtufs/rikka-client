@@ -2,6 +2,9 @@ package me.rerere.rikkahub.ui.pages.setting.components
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.util.Log
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -21,6 +25,7 @@ import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,14 +52,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlin.coroutines.resume
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.deepseek.DeepSeekAccount
 import me.rerere.rikkahub.data.deepseek.DeepSeekAccountRepository
+import me.rerere.rikkahub.data.deepseek.DeepSeekPageProbe
+import me.rerere.rikkahub.data.deepseek.DeepSeekPageState
 import me.rerere.rikkahub.data.deepseek.DeepSeekSignInToken
 import me.rerere.rikkahub.data.deepseek.DeepSeekTokenStatus
 import me.rerere.rikkahub.ui.context.LocalToaster
@@ -223,24 +233,45 @@ private fun DeepSeekSignInDialog(
     var progress by remember { mutableIntStateOf(0) }
     var pageError by remember { mutableStateOf<String?>(null) }
     var captured by remember { mutableStateOf(false) }
+    var verifying by remember { mutableStateOf(false) }
+    var reloads by remember { mutableIntStateOf(0) }
 
     DisposableEffect(Unit) {
         onDispose { webViewHolder.view?.destroy() }
     }
 
     LaunchedEffect(Unit) {
+        var stalled = 0
         while (!captured) {
             delay(1000)
             val view = webViewHolder.view ?: continue
-            view.evaluateJavascript(DEEPSEEK_USER_TOKEN_SCRIPT) { raw ->
-                val token = DeepSeekSignInToken.extract(raw)
-                if (!captured && token.isNotEmpty()) {
-                    captured = true
-                    val cookie = DeepSeekSignInToken.cookieHeader(
-                        CookieManager.getInstance().getCookie(DEEPSEEK_WEB_URL),
-                    )
-                    onToken(token, cookie)
+            val state = view.probePage()
+            if (state.token.isNotEmpty()) {
+                captured = true
+                verifying = false
+                val cookie = DeepSeekSignInToken.cookieHeader(
+                    CookieManager.getInstance().getCookie(DEEPSEEK_WEB_URL),
+                )
+                onToken(state.token, cookie)
+                break
+            }
+            if (state.needsReload) {
+                stalled++
+                verifying = true
+                if (stalled >= STALLED_POLLS_BEFORE_RELOAD) {
+                    stalled = 0
+                    reloads++
+                    if (reloads > MAX_PAGE_RELOADS) {
+                        verifying = false
+                        pageError = "chat.deepseek.com is not showing its sign-in page. Check your connection and Retry."
+                    } else {
+                        Log.d(TAG, "page not usable (waf=${state.wafChallenge}), reload #$reloads")
+                        view.reload()
+                    }
                 }
+            } else {
+                stalled = 0
+                verifying = false
             }
         }
     }
@@ -334,11 +365,33 @@ private fun DeepSeekSignInDialog(
                                     onClick = {
                                         pageError = null
                                         progress = 0
+                                        reloads = 0
                                         webViewHolder.view?.loadUrl(DEEPSEEK_WEB_URL)
                                     },
                                 ) {
                                     Text("Retry")
                                 }
+                            }
+                        }
+                    } else if (verifying) {
+                        Card(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(24.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                                Text(
+                                    text = stringResource(R.string.deepseek_sign_in_checking),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
                             }
                         }
                     }
@@ -352,12 +405,25 @@ private class DeepSeekWebViewHolder {
     var view: WebView? = null
 }
 
-private const val DEEPSEEK_USER_TOKEN_SCRIPT =
-    "(function(){try{return window.localStorage.getItem('userToken')||''}catch(e){return ''}})()"
+private const val TAG = "DeepSeekSignIn"
+private const val STALLED_POLLS_BEFORE_RELOAD = 3
+private const val MAX_PAGE_RELOADS = 6
+
+private suspend fun WebView.probePage(): DeepSeekPageState = suspendCancellableCoroutine { cont ->
+    runCatching {
+        evaluateJavascript(DeepSeekPageProbe.SCRIPT) { raw ->
+            if (cont.isActive) cont.resume(DeepSeekPageProbe.parse(raw))
+        }
+    }.onFailure {
+        if (cont.isActive) cont.resume(DeepSeekPageState())
+    }
+}
 
 /**
- * 用应用内默认的 WebView 配置打开登录页：不伪造 UA（伪造的桌面 UA 和真实渲染引擎不一致时，
- * 页面的浏览器检测会直接不渲染），允许第三方 cookie，并把加载失败暴露到界面上而不是只留一片白屏。
+ * 用应用内默认的 WebView 打开登录页。chat.deepseek.com 前面是 AWS WAF：没有 aws-waf-token cookie 时
+ * 服务器回 202 和一张只跑 challenge.js 的空白页，所以这里只去掉 WebView 自己的 UA 标记
+ * （"Version/4.0"、"; wv"），其余保持真实引擎，让挑战脚本能正常判定并通过；加载失败和卡在挑战页
+ * 的情况都暴露到界面上，而不是只留一片白屏。
  */
 @SuppressLint("SetJavaScriptEnabled")
 private fun createDeepSeekWebView(
@@ -366,6 +432,7 @@ private fun createDeepSeekWebView(
     onRuntimeError: (String) -> Unit,
 ): WebView {
     CookieManager.getInstance().setAcceptCookie(true)
+    if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
     return WebView(context).apply {
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
         settings.javaScriptEnabled = true
@@ -380,14 +447,30 @@ private fun createDeepSeekWebView(
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         settings.allowFileAccess = false
         settings.allowContentAccess = false
+        val defaultUa = settings.userAgentString
+        if (!defaultUa.isNullOrBlank()) {
+            settings.userAgentString = defaultUa
+                .replace("; wv", "")
+                .replace("Version/4.0 ", "")
+        }
 
         webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 onProgress(newProgress)
             }
+
+            override fun onConsoleMessage(message: ConsoleMessage?): Boolean {
+                Log.d(TAG, "console: ${message?.message()} @${message?.lineNumber()}")
+                return true
+            }
         }
         webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                Log.d(TAG, "page started: $url")
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
+                Log.d(TAG, "page finished: $url")
                 onProgress(100)
             }
 
@@ -397,6 +480,7 @@ private fun createDeepSeekWebView(
                 error: WebResourceError?,
             ) {
                 if (request?.isForMainFrame == true) {
+                    Log.d(TAG, "main frame error: ${error?.errorCode} ${error?.description}")
                     onRuntimeError(
                         error?.description?.toString()?.takeIf { it.isNotBlank() }
                             ?: "Could not load chat.deepseek.com",
