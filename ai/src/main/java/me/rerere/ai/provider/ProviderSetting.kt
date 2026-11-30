@@ -46,6 +46,7 @@ val ProviderSetting.supportsBuiltInSearch: Boolean
         // The custom OAuth transports do not expose the upstream built-in tool protocol.
         is ProviderSetting.Codex,
         is ProviderSetting.Grok,
+        is ProviderSetting.DeepSeekWeb,
         is ProviderSetting.GeminiOAuth -> false
         else -> false
     }
@@ -353,6 +354,39 @@ sealed class ProviderSetting {
         override var id: Uuid = Uuid.random(),
         override var enabled: Boolean = false,
         override var name: String = "Gemini OAuth",
+        override var models: List<Model> = emptyList(),
+        override val customHeaders: List<CustomHeader> = emptyList(),
+        @Transient override val builtIn: Boolean = true,
+        @Transient override val description: @Composable (() -> Unit) = {},
+        @Transient override val shortDescription: @Composable (() -> Unit) = {},
+    ) : ProviderSetting() {
+        override fun copyProvider(
+            id: Uuid,
+            enabled: Boolean,
+            name: String,
+            models: List<Model>,
+            customHeaders: List<CustomHeader>,
+            builtIn: Boolean,
+            description: @Composable (() -> Unit),
+            shortDescription: @Composable (() -> Unit),
+        ): ProviderSetting = copy(
+            id = id,
+            enabled = enabled,
+            name = name,
+            models = models,
+            customHeaders = customHeaders,
+            builtIn = builtIn,
+            description = description,
+            shortDescription = shortDescription,
+        )
+    }
+
+    @Serializable
+    @SerialName("deepseek_web")
+    data class DeepSeekWeb(
+        override var id: Uuid = Uuid.random(),
+        override var enabled: Boolean = false,
+        override var name: String = "DeepSeek",
         override var models: List<Model> = emptyList(),
         override val customHeaders: List<CustomHeader> = emptyList(),
         @Transient override val builtIn: Boolean = true,

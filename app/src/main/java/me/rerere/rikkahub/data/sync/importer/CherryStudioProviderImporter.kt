@@ -130,6 +130,7 @@ object CherryStudioProviderImporter {
             is ProviderSetting.Account -> "account|${provider.id}"
             is ProviderSetting.Codex -> "codex|${provider.id}"
             is ProviderSetting.Grok -> "grok|${provider.id}"
+            is ProviderSetting.DeepSeekWeb -> "deepseek_web|${provider.id}"
             is ProviderSetting.GeminiOAuth -> "gemini_oauth|${provider.id}"
         }
     }

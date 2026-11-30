@@ -1442,6 +1442,15 @@
   <string name="grok_resets_at">Resets %1$s</string>
   <string name="grok_on_demand_cap">Pay as you go: %1$s cap</string>
   <string name="grok_on_demand_disabled">Pay as you go: disabled</string>
+  <string name="deepseek_provider_description">Uses your chat.deepseek.com web account instead of an API key. Sign in inside the app; text-only and experimental, since DeepSeek does not publish this web API for third-party clients.</string>
+  <string name="deepseek_sign_in">Sign in with DeepSeek</string>
+  <string name="deepseek_sign_in_hint">Log in on the page below. The app reads the session token from your own login on this device; nothing is sent to a third party.</string>
+  <string name="deepseek_manual_token">Or paste userToken from chat.deepseek.com</string>
+  <string name="deepseek_use_token">Use this token</string>
+  <string name="deepseek_accounts_empty">No DeepSeek account is signed in.</string>
+  <string name="deepseek_account_invalid">Session expired — sign in again.</string>
+  <string name="deepseek_refresh">Refresh</string>
+  <string name="deepseek_remove">Remove</string>
   <string name="accessibility_edit_model">Edit model</string>
   <string name="accessibility_edit_override">Edit override</string>
   <string name="accessibility_remove_override">Remove override</string>

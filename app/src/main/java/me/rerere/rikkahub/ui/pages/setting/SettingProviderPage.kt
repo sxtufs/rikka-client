@@ -496,6 +496,7 @@ private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
             ProviderSetting.Claude(),
             ProviderSetting.Codex(),
             ProviderSetting.Grok(),
+            ProviderSetting.DeepSeekWeb(),
             ProviderSetting.GeminiOAuth(),
         )
     }
@@ -572,6 +573,7 @@ private fun ProviderSetting.typeName(): String = when (this) {
     is ProviderSetting.ChatGPT -> stringResource(R.string.setting_provider_page_type_subscription, "ChatGPT")
     is ProviderSetting.Codex -> "Codex"
     is ProviderSetting.Grok -> stringResource(R.string.setting_provider_page_type_subscription, "Grok")
+    is ProviderSetting.DeepSeekWeb -> stringResource(R.string.setting_provider_page_type_subscription, "DeepSeek")
     is ProviderSetting.GeminiOAuth -> "Gemini"
 }
 

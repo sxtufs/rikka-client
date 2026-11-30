@@ -1,0 +1,133 @@
+package me.rerere.rikkahub.data.deepseek
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.uuid.Uuid
+
+class DeepSeekAccountRepository internal constructor(
+    private val store: DeepSeekCredentialStore,
+    private val client: DeepSeekWebClient,
+) {
+    private val mutex = Mutex()
+    private val _state = MutableStateFlow(store.read())
+    val state: StateFlow<DeepSeekAccountState> = _state.asStateFlow()
+
+    /**
+     * 用网页登录拿到的 userToken / cookie 登录。接口会先校验一次 token，
+     * 同一账号再次登录时覆盖旧凭据而不是新增一条。
+     */
+    suspend fun signIn(token: String, cookie: String): DeepSeekAccount = withContext(Dispatchers.IO) {
+        val profile = client.fetchProfile(token, cookie)
+        mutex.withLock {
+            val current = _state.value
+            val existing = current.accounts.firstOrNull { account ->
+                (profile.userId.isNotBlank() && account.userId == profile.userId) ||
+                    (profile.email.isNotBlank() && account.email == profile.email)
+            }
+            val account = DeepSeekAccount(
+                id = existing?.id ?: Uuid.random().toString(),
+                userId = profile.userId.ifBlank { existing?.userId.orEmpty() },
+                name = profile.name.ifBlank { existing?.name.orEmpty() },
+                email = profile.email.ifBlank { existing?.email.orEmpty() },
+                token = token,
+                cookie = cookie,
+                enabled = true,
+                status = DeepSeekTokenStatus.AVAILABLE,
+                lastUsedAt = existing?.lastUsedAt,
+            )
+            val accounts = current.accounts.filterNot { it.id == account.id } + account
+            update(current.copy(accounts = accounts))
+            account
+        }
+    }
+
+    suspend fun refresh(accountId: String) = withContext(Dispatchers.IO) {
+        val account = _state.value.accounts.firstOrNull { it.id == accountId } ?: return@withContext
+        val profile = try {
+            client.fetchProfile(account.token, account.cookie)
+        } catch (error: Throwable) {
+            if (error is DeepSeekApiException && error.isAuthError()) {
+                markInvalid(accountId)
+                return@withContext
+            }
+            throw error
+        }
+        mutex.withLock {
+            updateAccount(accountId) {
+                it.copy(
+                    userId = profile.userId.ifBlank { it.userId },
+                    name = profile.name.ifBlank { it.name },
+                    email = profile.email.ifBlank { it.email },
+                    status = DeepSeekTokenStatus.AVAILABLE,
+                )
+            }
+        }
+    }
+
+    suspend fun markInvalid(accountId: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            updateAccount(accountId) { it.copy(status = DeepSeekTokenStatus.INVALID) }
+        }
+    }
+
+    suspend fun remove(accountId: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = _state.value
+            update(current.copy(accounts = current.accounts.filterNot { it.id == accountId }))
+        }
+    }
+
+    suspend fun setEnabled(accountId: String, enabled: Boolean) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            updateAccount(accountId) { it.copy(enabled = enabled) }
+        }
+    }
+
+    /** 按轮询顺序取一个可用账号，并记录本次使用时间 */
+    suspend fun acquire(accountId: String? = null): DeepSeekAccount = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = _state.value
+            val candidates = current.accounts.filter { it.enabled && it.status != DeepSeekTokenStatus.INVALID }
+            if (candidates.isEmpty()) {
+                throw IllegalStateException("No DeepSeek account is signed in")
+            }
+            val picked = accountId?.let { id -> candidates.firstOrNull { it.id == id } }
+                ?: candidates[current.nextAccountIndex.let { it % candidates.size }]
+            val nextIndex = if (accountId ==
+                null) {
+                (current.nextAccountIndex + 1) % candidates.size
+            } else {
+                current.nextAccountIndex
+            }
+            val updated = picked.copy(lastUsedAt = System.currentTimeMillis())
+            update(
+                current.copy(
+                    accounts = current.accounts.map { if (it.id == picked.id) updated else it },
+                    nextAccountIndex = nextIndex,
+                )
+            )
+            updated
+        }
+    }
+
+    val accounts: List<DeepSeekAccount>
+        get() = _state.value.accounts
+
+    private fun updateAccount(accountId: String, transform: (DeepSeekAccount) -> DeepSeekAccount) {
+        val current = _state.value
+        update(current.copy(accounts = current.accounts.map { if (it.id == accountId) transform(it) else it }))
+    }
+
+    private fun update(state: DeepSeekAccountState) {
+        store.write(state)
+        _state.value = state
+    }
+}
+
+internal fun DeepSeekApiException.isAuthError(): Boolean =
+    httpStatus == 401 || httpStatus == 403 || code == 40003 || code == 40001

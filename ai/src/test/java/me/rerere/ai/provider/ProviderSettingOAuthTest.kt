@@ -15,17 +15,20 @@ class ProviderSettingOAuthTest {
             ProviderSetting.Codex(),
             ProviderSetting.Grok(),
             ProviderSetting.GeminiOAuth(),
+            ProviderSetting.DeepSeekWeb(),
         ).map { json.encodeToString(ProviderSetting.serializer(), it) }
 
         assertTrue(encoded[0].contains("\"type\":\"codex\""))
         assertTrue(encoded[1].contains("\"type\":\"grok\""))
         assertTrue(encoded[2].contains("\"type\":\"gemini_oauth\""))
+        assertTrue(encoded[3].contains("\"type\":\"deepseek_web\""))
     }
 
     @Test
     fun `oauth providers are not offered as generic api-key conversions`() {
         assertFalse(ProviderSetting.Types.contains(ProviderSetting.Codex::class))
         assertFalse(ProviderSetting.Types.contains(ProviderSetting.Grok::class))
+        assertFalse(ProviderSetting.Types.contains(ProviderSetting.DeepSeekWeb::class))
         assertFalse(ProviderSetting.Types.contains(ProviderSetting.GeminiOAuth::class))
     }
 }

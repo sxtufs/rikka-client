@@ -57,6 +57,7 @@ class ProviderManager(
             is ProviderSetting.Claude -> getProvider("claude")
             is ProviderSetting.Codex -> getProvider("codex")
             is ProviderSetting.Grok -> getProvider("grok")
+            is ProviderSetting.DeepSeekWeb -> getProvider("deepseek_web")
             is ProviderSetting.GeminiOAuth -> getProvider("gemini_oauth")
             else -> error("Unsupported provider type: ${setting::class.qualifiedName}")
         } as Provider<T>

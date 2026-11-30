@@ -28,8 +28,8 @@ import java.time.Instant
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
-import kotlin.time.Instant as KotlinInstant
 import kotlin.uuid.Uuid
+import kotlin.time.Instant as KotlinInstant
 
 /**
  * Imports Chatbox Backup v2 archives.
@@ -675,6 +675,7 @@ object ChatboxImporter {
         is ProviderSetting.Account -> "account|${provider.id}"
         is ProviderSetting.Codex -> "codex|${provider.id}"
         is ProviderSetting.Grok -> "grok|${provider.id}"
+        is ProviderSetting.DeepSeekWeb -> "deepseek_web|${provider.id}"
         is ProviderSetting.GeminiOAuth -> "gemini_oauth|${provider.id}"
     }
 
@@ -685,6 +686,7 @@ object ChatboxImporter {
         is ProviderSetting.ChatGPT -> "chatgpt"
         is ProviderSetting.Codex -> "codex"
         is ProviderSetting.Grok -> "grok"
+        is ProviderSetting.DeepSeekWeb -> "deepseek_web"
         is ProviderSetting.GeminiOAuth -> "gemini_oauth"
     }
 

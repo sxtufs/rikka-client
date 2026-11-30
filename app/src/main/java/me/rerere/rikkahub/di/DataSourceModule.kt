@@ -20,10 +20,21 @@ import me.rerere.rikkahub.data.ai.MemoryConsolidator
 import me.rerere.rikkahub.data.ai.RequestLoggingInterceptor
 import me.rerere.rikkahub.data.ai.TranslationHandler
 import me.rerere.rikkahub.data.ai.UsageRecorder
+import me.rerere.rikkahub.data.ai.mcp.McpManager
+import me.rerere.rikkahub.data.ai.transformers.AssistantTemplateLoader
+import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
 import me.rerere.rikkahub.data.codex.CodexAccountRepository
 import me.rerere.rikkahub.data.codex.CodexCredentialStore
 import me.rerere.rikkahub.data.codex.CodexOAuthManager
 import me.rerere.rikkahub.data.codex.CodexProvider
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.AppDatabaseFactory
+import me.rerere.rikkahub.data.db.fts.MessageFtsManager
+import me.rerere.rikkahub.data.deepseek.DeepSeekAccountRepository
+import me.rerere.rikkahub.data.deepseek.DeepSeekCredentialStore
+import me.rerere.rikkahub.data.deepseek.DeepSeekProvider
+import me.rerere.rikkahub.data.deepseek.DeepSeekWebClient
 import me.rerere.rikkahub.data.gemini.GeminiAccountRepository
 import me.rerere.rikkahub.data.gemini.GeminiCredentialStore
 import me.rerere.rikkahub.data.gemini.GeminiOAuthManager
@@ -32,13 +43,6 @@ import me.rerere.rikkahub.data.grok.GrokAccountRepository
 import me.rerere.rikkahub.data.grok.GrokCredentialStore
 import me.rerere.rikkahub.data.grok.GrokOAuthManager
 import me.rerere.rikkahub.data.grok.GrokProvider
-import me.rerere.rikkahub.data.ai.mcp.McpManager
-import me.rerere.rikkahub.data.ai.transformers.AssistantTemplateLoader
-import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
-import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.data.db.AppDatabase
-import me.rerere.rikkahub.data.db.AppDatabaseFactory
-import me.rerere.rikkahub.data.db.fts.MessageFtsManager
 import me.rerere.rikkahub.data.remote.ModelsDevUpdater
 import me.rerere.rikkahub.data.remote.RemoteFileStore
 import me.rerere.rikkahub.data.remote.RikkaHubAPI
@@ -54,8 +58,8 @@ import me.rerere.search.SearchService
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
-import org.koin.dsl.module
 import org.koin.core.qualifier.named
+import org.koin.dsl.module
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.util.Locale
@@ -209,6 +213,17 @@ val dataSourceModule = module {
     }
 
     single { GrokCredentialStore(context = get(), json = get()) }
+
+    single { DeepSeekCredentialStore(context = get(), json = get()) }
+
+    single { DeepSeekWebClient(client = get(named("deepseek")), json = get()) }
+
+    single {
+        DeepSeekAccountRepository(
+            store = get(),
+            client = get(),
+        )
+    }
 
     single {
         GrokAccountRepository(
@@ -372,6 +387,14 @@ val dataSourceModule = module {
                 "gemini_oauth",
                 GeminiProvider(
                     client = get(named("gemini")),
+                    repository = get(),
+                    json = get(),
+                )
+            )
+            manager.registerProvider(
+                "deepseek_web",
+                DeepSeekProvider(
+                    client = get(),
                     repository = get(),
                     json = get(),
                 )
