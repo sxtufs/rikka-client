@@ -38,7 +38,7 @@ val DEFAULT_PROVIDERS = listOf(
     ),
     ProviderSetting.DeepSeekWeb(
         id = DEFAULT_DEEPSEEK_PROVIDER_ID,
-        name = "DeepSeek",
+        name = "DeepSeek Web",
         enabled = false,
         builtIn = true,
     ),
