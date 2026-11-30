@@ -1,49 +1,61 @@
 package me.rerere.rikkahub.ui.pages.setting.components
 
 import android.annotation.SuppressLint
-import android.net.Uri
+import android.content.Context
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.deepseek.DeepSeekAccount
 import me.rerere.rikkahub.data.deepseek.DeepSeekAccountRepository
+import me.rerere.rikkahub.data.deepseek.DeepSeekSignInToken
 import me.rerere.rikkahub.data.deepseek.DeepSeekTokenStatus
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.ui.toast.ToastType
@@ -198,97 +210,199 @@ private fun DeepSeekAccountCard(
 }
 
 /**
- * chat.deepseek.com 没有对第三方开放的 OAuth，所以这里用 WebView 打开网页登录页，
- * 登录成功后从页面的 localStorage 读取 userToken，并连同会话 cookie 一起保存。
- * 读不到时也可以手动粘贴 userToken。
+ * chat.deepseek.com 没有对第三方客户端开放的 OAuth（Gemini/Codex 用系统浏览器加本机回环回调，
+ * Grok 用设备码），所以只能在应用内的 WebView 里完成网页登录。登录后从页面的 localStorage
+ * 读取 userToken，再连同会话 cookie 一起保存。
  */
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun DeepSeekSignInDialog(
     onDismiss: () -> Unit,
     onToken: (token: String, cookie: String) -> Unit,
 ) {
-    val context = LocalContext.current
-    var manualToken by remember { mutableStateOf("") }
+    val webViewHolder = remember { DeepSeekWebViewHolder() }
+    var progress by remember { mutableIntStateOf(0) }
+    var pageError by remember { mutableStateOf<String?>(null) }
     var captured by remember { mutableStateOf(false) }
-    val webView = remember {
-        WebView(context).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.userAgentString =
-                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
-            webViewClient = WebViewClient()
-            loadUrl(DEEPSEEK_WEB_URL)
-        }
+
+    DisposableEffect(Unit) {
+        onDispose { webViewHolder.view?.destroy() }
     }
 
-    LaunchedEffect(webView) {
+    LaunchedEffect(Unit) {
         while (!captured) {
-            delay(1500)
-            webView.evaluateJavascript(
-                "(function(){try{return window.localStorage.getItem('userToken')||''}catch(e){return ''}})()",
-            ) { raw ->
-                val token = parseJavascriptString(raw)
+            delay(1000)
+            val view = webViewHolder.view ?: continue
+            view.evaluateJavascript(DEEPSEEK_USER_TOKEN_SCRIPT) { raw ->
+                val token = DeepSeekSignInToken.extract(raw)
                 if (!captured && token.isNotEmpty()) {
                     captured = true
-                    val cookie = CookieManager.getInstance()
-                        .getCookie(DEEPSEEK_WEB_URL)
-                        .orEmpty()
-                        .split(';')
-                        .map { it.trim() }
-                        .filter { it.startsWith("ds_session_id=") || it.startsWith("smidV2=") }
-                        .joinToString("; ")
+                    val cookie = DeepSeekSignInToken.cookieHeader(
+                        CookieManager.getInstance().getCookie(DEEPSEEK_WEB_URL),
+                    )
                     onToken(token, cookie)
                 }
             }
         }
     }
 
-    AlertDialog(
+    BasicAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.deepseek_sign_in)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        Surface(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .safeDrawingPadding(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.deepseek_sign_in),
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp),
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = HugeIcons.Cancel01,
+                            contentDescription = stringResource(R.string.cancel),
+                        )
+                    }
+                }
                 Text(
                     text = stringResource(R.string.deepseek_sign_in_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
-                AndroidView(
-                    factory = { webView },
+                if (pageError == null && progress in 1..99) {
+                    LinearProgressIndicator(
+                        progress = { progress / 100f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+                Box(
                     modifier = Modifier
+                        .weight(1f)
                         .fillMaxWidth()
-                        .height(420.dp),
-                )
-                OutlinedTextField(
-                    value = manualToken,
-                    onValueChange = { manualToken = it.trim() },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.deepseek_manual_token)) },
-                    singleLine = true,
-                )
-                if (manualToken.isNotEmpty()) {
-                    Button(
-                        onClick = { onToken(manualToken, CookieManager.getInstance().getCookie(DEEPSEEK_WEB_URL).orEmpty()) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(stringResource(R.string.deepseek_use_token))
+                        .padding(top = 8.dp),
+                ) {
+                    AndroidView(
+                        factory = { context ->
+                            createDeepSeekWebView(
+                                context = context,
+                                onProgress = { progress = it },
+                                onRuntimeError = { pageError = it },
+                            ).also { view ->
+                                webViewHolder.view = view
+                                view.loadUrl(DEEPSEEK_WEB_URL)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    val error = pageError
+                    if (error != null) {
+                        Card(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(24.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text(
+                                    text = error,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                                TextButton(
+                                    onClick = {
+                                        pageError = null
+                                        progress = 0
+                                        webViewHolder.view?.loadUrl(DEEPSEEK_WEB_URL)
+                                    },
+                                ) {
+                                    Text("Retry")
+                                }
+                            }
+                        }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        },
-    )
+        }
+    }
 }
 
-/** evaluateJavascript 返回的是 JSON 字符串字面量，这里取出真实值 */
-private fun parseJavascriptString(raw: String?): String {
-    if (raw.isNullOrBlank() || raw == "null") return ""
-    return runCatching {
-        (Json.parseToJsonElement(raw) as? JsonPrimitive)?.content.orEmpty()
-    }.getOrDefault("")
+private class DeepSeekWebViewHolder {
+    var view: WebView? = null
+}
+
+private const val DEEPSEEK_USER_TOKEN_SCRIPT =
+    "(function(){try{return window.localStorage.getItem('userToken')||''}catch(e){return ''}})()"
+
+/**
+ * 用应用内默认的 WebView 配置打开登录页：不伪造 UA（伪造的桌面 UA 和真实渲染引擎不一致时，
+ * 页面的浏览器检测会直接不渲染），允许第三方 cookie，并把加载失败暴露到界面上而不是只留一片白屏。
+ */
+@SuppressLint("SetJavaScriptEnabled")
+private fun createDeepSeekWebView(
+    context: Context,
+    onProgress: (Int) -> Unit,
+    onRuntimeError: (String) -> Unit,
+): WebView {
+    CookieManager.getInstance().setAcceptCookie(true)
+    return WebView(context).apply {
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.databaseEnabled = true
+        settings.loadsImagesAutomatically = true
+        settings.useWideViewPort = true
+        settings.loadWithOverviewMode = true
+        settings.setSupportMultipleWindows(false)
+        settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.mediaPlaybackRequiresUserGesture = true
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+
+        webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                onProgress(newProgress)
+            }
+        }
+        webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                onProgress(100)
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?,
+            ) {
+                if (request?.isForMainFrame == true) {
+                    onRuntimeError(
+                        error?.description?.toString()?.takeIf { it.isNotBlank() }
+                            ?: "Could not load chat.deepseek.com",
+                    )
+                }
+            }
+        }
+    }
 }
