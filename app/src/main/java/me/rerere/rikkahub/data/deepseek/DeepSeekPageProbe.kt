@@ -16,11 +16,16 @@ data class DeepSeekPageState(
     val title: String = "",
     val textLength: Int = 0,
     val wafChallenge: Boolean = false,
+    val loginForm: Boolean = false,
 ) {
     val isBlank: Boolean get() = title.isEmpty() && textLength == 0
 
     /** 页面还停在 WAF 挑战页或什么都没渲染出来：内容不可用，要等一会儿或者重新加载。 */
     val needsReload: Boolean get() = wafChallenge || isBlank
+
+    /** AWS WAF 的 "Human Verification" 关卡：页面有 DOM，但控件画不出来时就是一片白。 */
+    val humanCheck: Boolean
+        get() = wafChallenge || title.contains("human", true) || title.contains("verif", true)
 }
 
 object DeepSeekPageProbe {
@@ -36,6 +41,7 @@ object DeepSeekPageProbe {
             title = obj.string("title"),
             textLength = obj["text"]?.jsonPrimitive?.intOrNull ?: 0,
             wafChallenge = obj["waf"]?.jsonPrimitive?.booleanOrNull ?: false,
+            loginForm = obj["form"]?.jsonPrimitive?.booleanOrNull ?: false,
         )
     }
 
@@ -48,5 +54,7 @@ object DeepSeekPageProbe {
             "var h=document.documentElement?document.documentElement.outerHTML:'';" +
             "return JSON.stringify({token:t,title:document.title||''," +
             "text:document.body?document.body.innerText.trim().length:0," +
-            "waf:h.indexOf('awsWafCookieDomainList')>=0});}catch(e){return ''}})()"
+            "waf:h.indexOf('awsWafCookieDomainList')>=0," +
+            "form:!!document.querySelector('input[type=password],input[name=email],input[type=tel]')});" +
+            "}catch(e){return ''}})()"
 }

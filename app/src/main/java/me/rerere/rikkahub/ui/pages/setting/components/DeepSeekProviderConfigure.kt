@@ -234,6 +234,7 @@ private fun DeepSeekSignInDialog(
     var pageError by remember { mutableStateOf<String?>(null) }
     var captured by remember { mutableStateOf(false) }
     var verifying by remember { mutableStateOf(false) }
+    var humanCheck by remember { mutableStateOf(false) }
     var reloads by remember { mutableIntStateOf(0) }
 
     DisposableEffect(Unit) {
@@ -258,6 +259,7 @@ private fun DeepSeekSignInDialog(
             if (state.needsReload) {
                 stalled++
                 verifying = true
+                humanCheck = state.humanCheck
                 if (stalled >= STALLED_POLLS_BEFORE_RELOAD) {
                     stalled = 0
                     reloads++
@@ -271,7 +273,9 @@ private fun DeepSeekSignInDialog(
                 }
             } else {
                 stalled = 0
-                verifying = false
+                // 页面有 DOM 不一定画得出来（WAF 的验证页就是这样一片白），等到真正的登录表单出现再撤掉提示。
+                verifying = !state.loginForm
+                humanCheck = state.humanCheck && !state.loginForm
             }
         }
     }
@@ -376,21 +380,27 @@ private fun DeepSeekSignInDialog(
                     } else if (verifying) {
                         Card(
                             modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(24.dp),
+                                .align(Alignment.BottomCenter)
+                                .padding(16.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             ),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp))
                                 Text(
-                                    text = stringResource(R.string.deepseek_sign_in_checking),
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    text = stringResource(
+                                        if (humanCheck) {
+                                            R.string.deepseek_sign_in_human_check
+                                        } else {
+                                            R.string.deepseek_sign_in_checking
+                                        },
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
                                 )
                             }
                         }

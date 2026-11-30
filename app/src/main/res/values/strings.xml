@@ -1446,6 +1446,7 @@
   <string name="deepseek_sign_in">Sign in with DeepSeek</string>
   <string name="deepseek_sign_in_hint">Log in on the page below. The app reads the session token from your own login on this device; nothing is sent to a third party.</string>
   <string name="deepseek_sign_in_checking">Checking your browser…</string>
+  <string name="deepseek_sign_in_human_check">DeepSeek is asking for a human check. If the page stays blank, try again on a different network.</string>
   <string name="deepseek_accounts_empty">No DeepSeek account is signed in.</string>
   <string name="deepseek_account_invalid">Session expired — sign in again.</string>
   <string name="deepseek_refresh">Refresh</string>
