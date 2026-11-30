@@ -14,6 +14,7 @@ import kotlinx.serialization.json.jsonPrimitive
 data class DeepSeekPageState(
     val token: String = "",
     val title: String = "",
+    val href: String = "",
     val textLength: Int = 0,
     val wafChallenge: Boolean = false,
     val loginForm: Boolean = false,
@@ -26,6 +27,22 @@ data class DeepSeekPageState(
     /** AWS WAF 的 "Human Verification" 关卡：页面有 DOM，但控件画不出来时就是一片白。 */
     val humanCheck: Boolean
         get() = wafChallenge || title.contains("human", true) || title.contains("verif", true)
+
+    /** 还停在登录路由上（登录页是 /sign_in，登录成功后 SPA 会跳到 / 或 /a/chat/...）。 */
+    val onSignInPage: Boolean
+        get() = href.contains("/sign_in") || href.contains("/signin")
+
+    /**
+     * 页面里的 `userToken` 只有真正登录过才是一个有效会话。登录页自己也会带着上一次留下的令牌，
+     * 页面还没渲染出表单时也读得到它，所以不能一看到令牌就收工：
+     * 要么已经跳到登录后的路由，要么表单出现过又消失了并且换成了一个新令牌。
+     */
+    fun acceptsToken(sawLoginForm: Boolean, baselineToken: String): Boolean {
+        if (token.isBlank()) return false
+        if (humanCheck || isBlank || loginForm) return false
+        if (!onSignInPage) return true
+        return sawLoginForm && token != baselineToken
+    }
 }
 
 object DeepSeekPageProbe {
@@ -37,8 +54,9 @@ object DeepSeekPageProbe {
         val element = runCatching { json.parseToJsonElement(payload) }.getOrNull() ?: return DeepSeekPageState()
         val obj = element as? JsonObject ?: return DeepSeekPageState()
         return DeepSeekPageState(
-            token = obj.string("token"),
+            token = DeepSeekSignInToken.unwrapStoredValue(obj.string("token")),
             title = obj.string("title"),
+            href = obj.string("href"),
             textLength = obj["text"]?.jsonPrimitive?.intOrNull ?: 0,
             wafChallenge = obj["waf"]?.jsonPrimitive?.booleanOrNull ?: false,
             loginForm = obj["form"]?.jsonPrimitive?.booleanOrNull ?: false,
@@ -52,9 +70,13 @@ object DeepSeekPageProbe {
     const val SCRIPT: String =
         "(function(){try{var t=window.localStorage.getItem('userToken')||'';" +
             "var h=document.documentElement?document.documentElement.outerHTML:'';" +
-            "return JSON.stringify({token:t,title:document.title||''," +
-            "text:document.body?document.body.innerText.trim().length:0," +
+            "var b=document.body?document.body.innerText:'';" +
+            "var f=!!document.querySelector('input[type=password],input[name=password]," +
+            "input[autocomplete=current-password],input[name=email],input[type=tel]');" +
+            "if(!f){f=b.indexOf('Log in')>=0&&b.indexOf('Password')>=0;}" +
+            "return JSON.stringify({token:t,title:document.title||'',href:location.href||''," +
+            "text:b.trim().length," +
             "waf:h.indexOf('awsWafCookieDomainList')>=0," +
-            "form:!!document.querySelector('input[type=password],input[name=email],input[type=tel]')});" +
+            "form:f});" +
             "}catch(e){return ''}})()"
 }

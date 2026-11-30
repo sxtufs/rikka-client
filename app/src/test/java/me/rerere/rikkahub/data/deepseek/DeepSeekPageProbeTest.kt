@@ -58,4 +58,46 @@ class DeepSeekPageProbeTest {
         assertEquals("", state.token)
         assertTrue(state.needsReload)
     }
+
+    @Test
+    fun `wrapped token value is unwrapped`() {
+        val page =
+            """{"token":"{\"value\":\"jwt-wrapped\",\"__version\":\"0\"}","title":"DeepSeek",""" +
+                """"text":300,"waf":false,"form":false}"""
+        val raw = "\"" + page.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        assertEquals("jwt-wrapped", DeepSeekPageProbe.parse(raw).token)
+    }
+
+    @Test
+    fun `token left over on the sign in page is not accepted`() {
+        // The page boots with last attempt's userToken while the form is still rendering; the
+        // activity used to accept that and close before the user could log in.
+        val raw =
+            "\"{\\\"token\\\":\\\"stale-jwt\\\",\\\"title\\\":\\\"DeepSeek\\\",\\\"text\\\":60," +
+                "\\\"href\\\":\\\"https://chat.deepseek.com/sign_in\\\",\\\"waf\\\":false,\\\"form\\\":false}\""
+        val state = DeepSeekPageProbe.parse(raw)
+        assertTrue(state.onSignInPage)
+        assertFalse(state.acceptsToken(sawLoginForm = false, baselineToken = ""))
+        assertFalse(state.acceptsToken(sawLoginForm = true, baselineToken = "stale-jwt"))
+    }
+
+    @Test
+    fun `token is accepted once the page leaves the sign in route`() {
+        val raw =
+            "\"{\\\"token\\\":\\\"fresh-jwt\\\",\\\"title\\\":\\\"DeepSeek\\\",\\\"text\\\":900," +
+                "\\\"href\\\":\\\"https://chat.deepseek.com/a/chat/s/abc\\\",\\\"waf\\\":false,\\\"form\\\":false}\""
+        val state = DeepSeekPageProbe.parse(raw)
+        assertFalse(state.onSignInPage)
+        assertTrue(state.acceptsToken(sawLoginForm = true, baselineToken = "stale-jwt"))
+    }
+
+    @Test
+    fun `sign in page keeps the activity open while the form is on screen`() {
+        val raw =
+            "\"{\\\"token\\\":\\\"\\\",\\\"title\\\":\\\"DeepSeek\\\",\\\"text\\\":90," +
+                "\\\"href\\\":\\\"https://chat.deepseek.com/sign_in\\\",\\\"waf\\\":false,\\\"form\\\":true}\""
+        val state = DeepSeekPageProbe.parse(raw)
+        assertTrue(state.loginForm)
+        assertFalse(state.acceptsToken(sawLoginForm = true, baselineToken = ""))
+    }
 }

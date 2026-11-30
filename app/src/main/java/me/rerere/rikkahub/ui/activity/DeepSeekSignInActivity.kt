@@ -14,7 +14,6 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
-import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.LinearLayout
@@ -37,6 +36,8 @@ class DeepSeekSignInActivity : ComponentActivity() {
     private var status: TextView? = null
     private var progress: ProgressBar? = null
     private var saved = false
+    private var sawLoginForm = false
+    private var baselineToken = ""
 
     private val poller = object : Runnable {
         override fun run() {
@@ -108,7 +109,6 @@ class DeepSeekSignInActivity : ComponentActivity() {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(web, true)
         }
-        clearStaleSession()
 
         val settings: WebSettings = web.settings
         settings.javaScriptEnabled = true
@@ -165,11 +165,19 @@ class DeepSeekSignInActivity : ComponentActivity() {
         web.evaluateJavascript(DeepSeekPageProbe.SCRIPT) { raw ->
             if (saved) return@evaluateJavascript
             val state = DeepSeekPageProbe.parse(raw)
-            val token = state.token.ifBlank { DeepSeekSignInToken.extract(raw) }
-            // A token left in localStorage from an earlier, expired session would be invalid;
-            // only accept it once the page has moved past the sign-in form.
-            if (token.isNotBlank() && !state.humanCheck && !state.loginForm) {
-                finishWithToken(token)
+            if (state.loginForm) {
+                // Record what the page held before the user signed in, so a token left over from an
+                // earlier attempt can never be mistaken for a fresh login.
+                sawLoginForm = true
+                if (baselineToken.isEmpty()) baselineToken = state.token
+            }
+            Log.d(
+                TAG,
+                "probe form=${state.loginForm} href=${state.href} token=${state.token.length} " +
+                    "blank=${state.isBlank} human=${state.humanCheck}",
+            )
+            if (state.acceptsToken(sawLoginForm, baselineToken)) {
+                finishWithToken(state.token)
                 return@evaluateJavascript
             }
             status?.text = when {
@@ -178,20 +186,6 @@ class DeepSeekSignInActivity : ComponentActivity() {
                 else -> null
             }
             status?.visibility = if (status?.text.isNullOrEmpty()) TextView.GONE else TextView.VISIBLE
-        }
-    }
-
-    private fun clearStaleSession() {
-        WebStorage.getInstance().deleteAllData()
-        val cookies = CookieManager.getInstance().getCookie(COOKIE_URL).orEmpty()
-        cookies.split(';').forEach { entry ->
-            val name = entry.substringBefore('=').trim()
-            if (name.isNotEmpty()) {
-                CookieManager.getInstance().setCookie(
-                    COOKIE_URL,
-                    "$name=; Max-Age=0; Path=/",
-                )
-            }
         }
     }
 
