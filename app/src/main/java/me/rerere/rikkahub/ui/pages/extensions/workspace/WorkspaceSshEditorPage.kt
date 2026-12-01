@@ -417,7 +417,7 @@ private fun CardGroupScope.authItems(
                     value = privateKey,
                     onValueChange = onPrivateKeyChange,
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text(privateKeyPlaceholder ?: "-----BEGIN OPENSSH PRIVATE KEY-----") },
+                    placeholder = { Text(privateKeyPlaceholder ?: "Paste your OpenSSH private key here") },
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     minLines = 3,
                     maxLines = 8,
