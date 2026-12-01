@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -66,14 +68,27 @@ fun DeepSeekProviderConfigure(
     }
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        Text(
+            text = provider.name,
+            style = MaterialTheme.typography.headlineSmall,
+        )
         Text(
             text = stringResource(R.string.deepseek_provider_description),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Button(
+            onClick = { signIn.launch(DeepSeekSignInActivity.intent(context)) },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.deepseek_sign_in))
+        }
         val canEnable = state.accounts.any { it.enabled && it.status != DeepSeekTokenStatus.INVALID }
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -125,12 +140,6 @@ fun DeepSeekProviderConfigure(
                 },
                 onRemove = { scope.launch { repository.remove(account.id) } },
             )
-        }
-        Button(
-            onClick = { signIn.launch(DeepSeekSignInActivity.intent(context)) },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(stringResource(R.string.deepseek_sign_in))
         }
     }
 }

@@ -30,8 +30,11 @@ import java.util.concurrent.ConcurrentHashMap
 
 private const val MAX_EMPTY_ATTEMPTS = 3
 private const val MAX_BODY_SNIPPET = 2000
+// 网页端现在发的客户端版本号；不带这些头的裸请求会被判成 INVALID_TOKEN
+private const val CLIENT_VERSION = "2.0.0"
 private val RESPONSE_MESSAGE_ID = Regex("\"response_message_id\"\\s*:\\s*\"?(\\d+)\"?")
 private const val USER_PATH = "/api/v0/users/current"
+private const val MODEL_SETTINGS_PATH = "/api/v0/client/settings?scope=model"
 
 /** `/api/v0/users/current` 换来的 access token 有效期一小时，提前一点刷新 */
 private const val ACCESS_TOKEN_TTL_MS = 50 * 60 * 1000L
@@ -61,8 +64,22 @@ class DeepSeekWebClient(
 ) {
     private val sessions = DeepSeekSessionCache()
     private val accessTokens = ConcurrentHashMap<String, CachedAccessToken>()
+    // 每个 userToken 记住哪种凭证真的过了鉴权，下次直接用，避免每轮都白试一遍
+    private val authModes = ConcurrentHashMap<String, DeepSeekAuthMode>()
 
     private data class CachedAccessToken(val token: String, val expiresAt: Long)
+
+    private fun authMode(userToken: String): DeepSeekAuthMode =
+        authModes[userToken] ?: DeepSeekAuthMode.EXCHANGED
+
+    private fun rememberAuthMode(userToken: String, mode: DeepSeekAuthMode) {
+        authModes[userToken] = mode
+    }
+
+    private fun authFor(userToken: String, cookie: String, step: DeepSeekAuthPlan.Step): String = when (step.mode) {
+        DeepSeekAuthMode.RAW -> userToken
+        DeepSeekAuthMode.EXCHANGED -> accessToken(userToken, cookie, forceRefresh = step.forceRefresh)
+    }
 
     /**
      * 网页登录拿到的 `userToken` 是长期有效的刷新凭证，对话接口却要求用它向 `/api/v0/users/current`
@@ -104,17 +121,46 @@ class DeepSeekWebClient(
         )
     }
 
-    suspend fun createSession(token: String, cookie: String): String = withContext(Dispatchers.IO) {
-        val auth = accessToken(token, cookie)
+    /** 网页端当前可用的模型模式，失败时返回空列表交给调用方回退 */
+    internal suspend fun fetchModelConfigs(userToken: String, cookie: String): List<DeepSeekModelConfig> =
+        withContext(Dispatchers.IO) {
+            val plan = DeepSeekAuthPlan(authMode(userToken))
+            var attempts = 0
+            while (true) {
+                val step = plan.step(attempts)
+                val auth = try {
+                    authFor(userToken, cookie, step)
+                } catch (e: Throwable) {
+                    if (e is CancellationException) throw e
+                    return@withContext emptyList()
+                }
+                val bizData = try {
+                    request(auth, cookie, "GET", MODEL_SETTINGS_PATH)
+                } catch (e: Throwable) {
+                    if (e is CancellationException) throw e
+                    if (e.isDeepSeekAuthFailure() && attempts < plan.size - 1) {
+                        accessTokens.remove(userToken)
+                        attempts++
+                        continue
+                    }
+                    return@withContext emptyList()
+                }
+                rememberAuthMode(userToken, step.mode)
+                return@withContext parseModelConfigs(bizData)
+            }
+            @Suppress("UNREACHABLE_CODE")
+            emptyList()
+        }
+
+    suspend fun createSession(auth: String, cookie: String): String = withContext(Dispatchers.IO) {
         val bizData = request(auth, cookie, "POST", "/api/v0/chat_session/create", buildJsonObject {})
         bizData?.get("chat_session")?.stringField("id")
             ?: throw DeepSeekApiException(200, message = "DeepSeek did not return a chat session id")
     }
 
-    suspend fun deleteSession(token: String, cookie: String, sessionId: String) {
+    suspend fun deleteSession(auth: String, cookie: String, sessionId: String) {
         withContext(Dispatchers.IO) {
             runCatching {
-                val auth = accessToken(token, cookie)
                 request(auth, cookie, "POST", "/api/v0/chat_session/delete", buildJsonObject {
                     put("chat_session_id", sessionId)
                 })
@@ -141,18 +187,23 @@ class DeepSeekWebClient(
     ): Flow<DeepSeekStreamEvent> = flow {
         var attempt = 0
         var staleSessionRetried = false
-        var tokenRefreshed = false
+        var authAttempts = 0
+        val authPlan = DeepSeekAuthPlan(authMode(token))
         while (true) {
             var deltas = 0
             var nonSseBody = ""
             var responseMessageId: String? = null
             val cached = sessionKey?.let { sessions.get(it) }
             val reuse = canReuseSession(cached, prompt)
-            val sessionId = if (reuse) cached!!.sessionId else createSession(token, cookie)
-            val auth = accessToken(token, cookie)
             val sentPrompt = if (reuse) prompt.substring(cached!!.sentPrompt.length).trimStart() else prompt
+            val step = authPlan.step(authAttempts)
+            val auth = authFor(token, cookie, step)
             var keepSession = false
+            var createdSessionId: String? = null
             try {
+                val sessionId = if (reuse) cached!!.sessionId else createSession(auth, cookie).also {
+                    createdSessionId = it
+                }
                 val challenge = createPowChallenge(auth, cookie)
                 val answer = DeepSeekPow.solve(challenge)
                 // 浏览器在拿到 pow 结果后会停几十到几百毫秒再发请求，紧密连发容易被当成脚本
@@ -227,11 +278,12 @@ class DeepSeekWebClient(
                     )
                     keepSession = true
                 }
+                rememberAuthMode(token, step.mode)
             } catch (e: Throwable) {
                 sessionKey?.let { sessions.remove(it) }
-                // access token 每小时过期：重新用 userToken 换一次再试，而不是把 INVALID_TOKEN 丢给用户
-                if (e.isDeepSeekAuthFailure() && !tokenRefreshed) {
-                    tokenRefreshed = true
+                // 鉴权失败：先强制换一次 access token，再退回原始 userToken，几步都过不了才算账号失效
+                if (e.isDeepSeekAuthFailure() && authAttempts < authPlan.size - 1) {
+                    authAttempts++
                     accessTokens.remove(token)
                     continue
                 }
@@ -247,7 +299,8 @@ class DeepSeekWebClient(
                 }
                 throw e
             } finally {
-                if (!keepSession) runCatching { deleteSession(token, cookie, sessionId) }
+                val created = createdSessionId
+                if (!keepSession && created != null) runCatching { deleteSession(auth, cookie, created) }
             }
             if (deltas > 0) break
             sessionKey?.let { sessions.remove(it) }
@@ -372,6 +425,9 @@ class DeepSeekWebClient(
             .header("sec-fetch-mode", "cors")
             .header("sec-fetch-dest", "empty")
             .header("referer", "$BASE_URL/")
+            .header("x-client-platform", "web")
+            .header("x-client-version", CLIENT_VERSION)
+            .header("x-app-version", CLIENT_VERSION)
             .header("accept-encoding", "gzip, deflate, br")
             .header("priority", "u=1, i")
         if (cookie.isNotBlank()) {

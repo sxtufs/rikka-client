@@ -1,7 +1,9 @@
 package me.rerere.rikkahub.data.deepseek
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
@@ -17,9 +19,15 @@ import me.rerere.ai.ui.StreamChunkHandler
 import me.rerere.ai.ui.UIMessage
 import kotlin.uuid.Uuid
 
-internal fun deepSeekModelType(modelId: String): String = when (modelId) {
-    "deepseek-chat", "deepseek-reasoner" -> "default"
-    else -> modelId.ifBlank { "default" }
+internal fun deepSeekModelType(modelId: String): String {
+    val id = modelId.removePrefix("deepseek-").removeSuffix("-search")
+    return when {
+        id.startsWith("chat") || id.startsWith("reasoner") ->
+            id.substringAfter("-", "").ifBlank { "default" }
+        // 早先那几个 deepseek-v4-* 只是展示名，服务端认的是 default / expert 这类模式
+        id.startsWith("v4") -> "default"
+        else -> id.ifBlank { "default" }
+    }
 }
 
 /**
@@ -34,8 +42,30 @@ class DeepSeekProvider(
     private val repository: DeepSeekAccountRepository,
     private val json: Json,
 ) : Provider<ProviderSetting.DeepSeekWeb> {
+    @Volatile
+    private var catalogCache: Pair<Long, List<Model>>? = null
+
     override suspend fun listModels(providerSetting: ProviderSetting.DeepSeekWeb): List<Model> =
-        providerSetting.models.ifEmpty { DEFAULT_MODELS }
+        providerSetting.models.ifEmpty { discoverModels() ?: DEFAULT_MODELS }
+
+    /**
+     * 网页端可用模式以服务端 `client/settings?scope=model` 为准：DeepSeek 增删模式时这里会自动跟上。
+     * 拉不到（没登录、断网、被 WAF 拦）就回退到内置列表，不影响开始对话。
+     */
+    private suspend fun discoverModels(): List<Model>? {
+        val cached = catalogCache
+        if (cached != null && System.currentTimeMillis() - cached.first < CATALOG_TTL_MS) {
+            return cached.second
+        }
+        val account = runCatching { repository.acquire() }.getOrNull() ?: return null
+        val configs = withTimeoutOrNull(CATALOG_TIMEOUT_MS) {
+            runCatching { client.fetchModelConfigs(account.token, account.cookie) }.getOrDefault(emptyList())
+        }?.takeIf { it.isNotEmpty() } ?: return null
+        val models = deepSeekModelsFrom(configs)
+        if (models.isEmpty()) return null
+        catalogCache = System.currentTimeMillis() to models
+        return models
+    }
 
     override suspend fun generateText(
         providerSetting: ProviderSetting.DeepSeekWeb,
@@ -61,8 +91,43 @@ class DeepSeekProvider(
         messages: List<UIMessage>,
         params: TextGenerationParams,
     ): Flow<StreamChunk> = flow {
-        val account = repository.acquire()
         val tools = params.tools
+        var account = repository.acquire()
+        var retriedWithAnotherAccount = false
+        while (true) {
+            var emitted = false
+            try {
+                streamOnce(account, messages, params, tools).collect { chunk ->
+                    emitted = true
+                    emit(chunk)
+                }
+                return@flow
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                val authFailure = e is DeepSeekApiException && e.isAuthError()
+                // 账号失效就标记掉，否则轮询会一直先挑到它，每句话都是 INVALID_TOKEN
+                if (authFailure) repository.markInvalid(account.id)
+                if (authFailure && !emitted && !retriedWithAnotherAccount) {
+                    retriedWithAnotherAccount = true
+                    val other = runCatching {
+                        repository.acquire(exclude = setOf(account.id))
+                    }.getOrNull()
+                    if (other != null) {
+                        account = other
+                        continue
+                    }
+                }
+                throw e
+            }
+        }
+    }
+
+    private fun streamOnce(
+        account: DeepSeekAccount,
+        messages: List<UIMessage>,
+        params: TextGenerationParams,
+        tools: List<Tool>,
+    ): Flow<StreamChunk> = flow {
         val prompt = DeepSeekPrompt.build(messages, tools, json)
         val splitter = if (tools.isNotEmpty()) DeepSeekToolCallSplitter(json) else null
         val thinking = params.reasoningLevel != ReasoningLevel.OFF &&
@@ -125,6 +190,9 @@ class DeepSeekProvider(
         DeepSeekPrompt.build(messages, tools, json)
 
     companion object {
+        private const val CATALOG_TTL_MS = 10 * 60 * 1000L
+        private const val CATALOG_TIMEOUT_MS = 8_000L
+
         private val DEFAULT_MODELS = listOf(
             Model(
                 modelId = "deepseek-chat",
@@ -137,19 +205,14 @@ class DeepSeekProvider(
                 abilities = listOf(ModelAbility.REASONING, ModelAbility.TOOL),
             ),
             Model(
-                modelId = "deepseek-v4-Pro",
-                displayName = "DeepSeek V4 Pro",
+                modelId = "deepseek-chat-expert",
+                displayName = "DeepSeek Expert",
                 abilities = listOf(ModelAbility.TOOL),
             ),
             Model(
-                modelId = "deepseek-v4-flash",
-                displayName = "DeepSeek V4 Flash",
-                abilities = listOf(ModelAbility.TOOL),
-            ),
-            Model(
-                modelId = "deepseek-v4.1-flash",
-                displayName = "DeepSeek V4.1 Flash",
-                abilities = listOf(ModelAbility.TOOL),
+                modelId = "deepseek-reasoner-expert",
+                displayName = "DeepSeek Expert (Thinking)",
+                abilities = listOf(ModelAbility.REASONING, ModelAbility.TOOL),
             ),
         )
     }

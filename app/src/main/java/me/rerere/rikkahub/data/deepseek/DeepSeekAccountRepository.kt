@@ -41,7 +41,14 @@ class DeepSeekAccountRepository internal constructor(
                 lastUsedAt = existing?.lastUsedAt,
             )
             val accounts = current.accounts.filterNot { it.id == account.id } + account
-            update(current.copy(accounts = accounts))
+            // 刚登录的账号优先用：列表里还留着别的失效账号时，第一句话不会先打到它上面
+            val candidates = accounts.filter { it.enabled && it.status != DeepSeekTokenStatus.INVALID }
+            update(
+                current.copy(
+                    accounts = accounts,
+                    nextAccountIndex = candidates.indexOfFirst { it.id == account.id }.coerceAtLeast(0),
+                )
+            )
             account
         }
     }
@@ -88,32 +95,34 @@ class DeepSeekAccountRepository internal constructor(
         }
     }
 
-    /** 按轮询顺序取一个可用账号，并记录本次使用时间 */
-    suspend fun acquire(accountId: String? = null): DeepSeekAccount = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            val current = _state.value
-            val candidates = current.accounts.filter { it.enabled && it.status != DeepSeekTokenStatus.INVALID }
-            if (candidates.isEmpty()) {
-                throw IllegalStateException("No DeepSeek account is signed in")
-            }
-            val picked = accountId?.let { id -> candidates.firstOrNull { it.id == id } }
-                ?: candidates[current.nextAccountIndex.let { it % candidates.size }]
-            val nextIndex = if (accountId ==
-                null) {
-                (current.nextAccountIndex + 1) % candidates.size
-            } else {
-                current.nextAccountIndex
-            }
-            val updated = picked.copy(lastUsedAt = System.currentTimeMillis())
-            update(
-                current.copy(
-                    accounts = current.accounts.map { if (it.id == picked.id) updated else it },
-                    nextAccountIndex = nextIndex,
+    /** 按轮询顺序取一个可用账号，并记录本次使用时间；[exclude] 里的账号本轮已经失败过，跳过 */
+    suspend fun acquire(accountId: String? = null, exclude: Set<String> = emptySet()): DeepSeekAccount =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val current = _state.value
+                val candidates = current.accounts.filter {
+                    it.enabled && it.status != DeepSeekTokenStatus.INVALID && it.id !in exclude
+                }
+                if (candidates.isEmpty()) {
+                    throw IllegalStateException("No DeepSeek account is signed in")
+                }
+                val picked = accountId?.let { id -> candidates.firstOrNull { it.id == id } }
+                    ?: candidates[current.nextAccountIndex.let { it % candidates.size }]
+                val nextIndex = if (accountId == null) {
+                    (current.nextAccountIndex + 1) % candidates.size
+                } else {
+                    current.nextAccountIndex
+                }
+                val updated = picked.copy(lastUsedAt = System.currentTimeMillis())
+                update(
+                    current.copy(
+                        accounts = current.accounts.map { if (it.id == picked.id) updated else it },
+                        nextAccountIndex = nextIndex,
+                    )
                 )
-            )
-            updated
+                updated
+            }
         }
-    }
 
     val accounts: List<DeepSeekAccount>
         get() = _state.value.accounts
