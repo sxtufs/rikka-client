@@ -101,6 +101,12 @@ class DeepSeekWebClient(
         return cached?.token ?: userToken
     }
 
+    /** 丢掉某个账号的会话和 access token，下一次请求从全新的会话开始 */
+    internal fun clearCachedSession(userToken: String, sessionKey: String?) {
+        accessTokens.remove(userToken)
+        sessionKey?.let { sessions.remove(it) }
+    }
+
     private fun parentIdValue(id: String?): JsonElement {
         if (id == null) return JsonNull
         return id.toLongOrNull()?.let { JsonPrimitive(it) } ?: JsonPrimitive(id)

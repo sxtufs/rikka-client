@@ -94,6 +94,7 @@ class DeepSeekProvider(
         val tools = params.tools
         var account = repository.acquire()
         var retriedWithAnotherAccount = false
+        var retriedWithFreshSession = false
         while (true) {
             var emitted = false
             try {
@@ -105,9 +106,16 @@ class DeepSeekProvider(
             } catch (e: Throwable) {
                 if (e is CancellationException) throw e
                 val authFailure = e is DeepSeekApiException && e.isAuthError()
-                // 账号失效就标记掉，否则轮询会一直先挑到它，每句话都是 INVALID_TOKEN
-                if (authFailure) repository.markInvalid(account.id)
-                if (authFailure && !emitted && !retriedWithAnotherAccount) {
+                // 只有确认原始登录凭证也失效才判死账号：网页接口偶发拒绝一次不该逼用户重新登录
+                val loginUsable = authFailure && repository.isLoginUsable(account)
+                if (authFailure && !loginUsable) repository.markInvalid(account.id)
+                // 登录还有效却被告知 token 无效，多半是缓存下来的会话/access token 过期了，换一个再来
+                if (loginUsable && !emitted && !retriedWithFreshSession) {
+                    retriedWithFreshSession = true
+                    client.clearCachedSession(account.token, params.sessionId)
+                    continue
+                }
+                if (authFailure && !emitted && !retriedWithAnotherAccount && !loginUsable) {
                     retriedWithAnotherAccount = true
                     val other = runCatching {
                         repository.acquire(exclude = setOf(account.id))
@@ -117,7 +125,7 @@ class DeepSeekProvider(
                         continue
                     }
                 }
-                throw e
+                throw if (authFailure) deepSeekAuthError() else e
             }
         }
     }
@@ -211,7 +219,7 @@ class DeepSeekProvider(
             ),
             Model(
                 modelId = "deepseek-reasoner-expert",
-                displayName = "DeepSeek Expert (Thinking)",
+                displayName = "DeepSeek Expert Thinking",
                 abilities = listOf(ModelAbility.REASONING, ModelAbility.TOOL),
             ),
         )

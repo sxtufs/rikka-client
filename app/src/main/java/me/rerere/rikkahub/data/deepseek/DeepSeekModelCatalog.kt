@@ -60,7 +60,7 @@ internal fun deepSeekModelsFrom(configs: List<DeepSeekModelConfig>): List<Model>
             ),
             Model(
                 modelId = thinkingId,
-                displayName = "$label (Thinking)",
+                displayName = "$label Thinking",
                 abilities = listOf(ModelAbility.REASONING, ModelAbility.TOOL),
                 contextLength = config.contextWindow ?: 1_000_000,
             ),

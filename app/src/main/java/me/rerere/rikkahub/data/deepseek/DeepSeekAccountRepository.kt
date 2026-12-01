@@ -82,6 +82,16 @@ class DeepSeekAccountRepository internal constructor(
         }
     }
 
+    /**
+     * 对话接口拒绝了 token 时再确认一次：原始登录凭证还能换到用户信息，就说明只是这一轮
+     * 运气不好（网页接口偶发 401 / WAF 拦了一下），不该把账号判死让用户重新登录。
+     */
+    suspend fun isLoginUsable(account: DeepSeekAccount): Boolean = withContext(Dispatchers.IO) {
+        runCatching { client.fetchProfile(account.token, account.cookie) }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            .isSuccess
+    }
+
     suspend fun remove(accountId: String) = withContext(Dispatchers.IO) {
         mutex.withLock {
             val current = _state.value
@@ -104,6 +114,12 @@ class DeepSeekAccountRepository internal constructor(
                     it.enabled && it.status != DeepSeekTokenStatus.INVALID && it.id !in exclude
                 }
                 if (candidates.isEmpty()) {
+                    // 账号还在、只是被判失效时别说“没有登录”，那会让人以为账号被删了
+                    if (current.accounts.any { it.enabled }) {
+                        throw IllegalStateException(
+                            "The DeepSeek session expired. Sign in again in Settings → Providers."
+                        )
+                    }
                     throw IllegalStateException("No DeepSeek account is signed in")
                 }
                 val picked = accountId?.let { id -> candidates.firstOrNull { it.id == id } }
@@ -138,5 +154,9 @@ class DeepSeekAccountRepository internal constructor(
     }
 }
 
+/**
+ * 401、以及明确的登录错误码才算 token 失效；403 只有在响应体里带了业务错误码时才算，
+ * 因为 WAF / 网关拦截也是 403，却跟登录没关系。
+ */
 internal fun DeepSeekApiException.isAuthError(): Boolean =
-    httpStatus == 401 || httpStatus == 403 || code == 40003 || code == 40001
+    httpStatus == 401 || code == 40003 || code == 40001 || (httpStatus == 403 && code != 0)

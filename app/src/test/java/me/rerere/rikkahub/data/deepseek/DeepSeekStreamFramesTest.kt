@@ -118,4 +118,16 @@ class DeepSeekStreamFramesTest {
         assertFalse(DeepSeekApiException(400, message = "invalid model").isDeepSeekAuthFailure())
         assertFalse(IllegalStateException("INVALID_TOKEN").isDeepSeekAuthFailure())
     }
+
+    @Test
+    fun `authorization failed wording is treated as an auth failure`() {
+        assertTrue(DeepSeekApiException(200, 40003, "Authorization Failed").isDeepSeekAuthFailure())
+    }
+
+    @Test
+    fun `surfaced auth error carries no upstream parenthesis`() {
+        val error = deepSeekAuthError()
+        assertTrue(error.isAuthError())
+        assertFalse(error.message.orEmpty().contains("("))
+    }
 }

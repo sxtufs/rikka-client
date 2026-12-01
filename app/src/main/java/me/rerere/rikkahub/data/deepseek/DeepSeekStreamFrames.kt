@@ -127,6 +127,7 @@ private val AUTH_MESSAGE_MARKERS = listOf(
     "unauthorized",
     "not logged in",
     "login required",
+    "authorization failed",
 )
 
 /** 网页登录过期时上游会拒掉请求，需要重新换取 access token 再试 */
@@ -136,3 +137,10 @@ internal fun Throwable.isDeepSeekAuthFailure(): Boolean {
     val text = message.orEmpty().lowercase()
     return AUTH_MESSAGE_MARKERS.any { text.contains(it) }
 }
+
+/** 交给用户看的提示：不带上游原文，避免出现 “Authorization Failed (invalid token)” 这类括号噪音 */
+internal fun deepSeekAuthError() = DeepSeekApiException(
+    httpStatus = 401,
+    code = 40003,
+    message = "DeepSeek rejected the request as unauthorized. Try again, or sign in again in Settings → Providers.",
+)

@@ -32,4 +32,18 @@ class DeepSeekAuthPlanTest {
         assertEquals(DeepSeekAuthPlan.Step(DeepSeekAuthMode.RAW, false), plan.step(-1))
         assertEquals(DeepSeekAuthPlan.Step(DeepSeekAuthMode.EXCHANGED, true), plan.step(5))
     }
+
+    @Test
+    fun `a bare 403 from the WAF is not treated as a dead login`() {
+        assertFalse(DeepSeekApiException(httpStatus = 403, code = 0, message = "Forbidden").isAuthError())
+    }
+
+    @Test
+    fun `a 403 carrying a DeepSeek auth code is a dead login`() {
+        assertEquals(
+            true,
+            DeepSeekApiException(httpStatus = 403, code = 40003, message = "Authorization Failed").isAuthError(),
+        )
+        assertEquals(true, DeepSeekApiException(httpStatus = 401, code = 0, message = "Unauthorized").isAuthError())
+    }
 }

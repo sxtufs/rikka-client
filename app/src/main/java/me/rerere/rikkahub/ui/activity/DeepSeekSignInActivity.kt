@@ -21,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.deepseek.DeepSeekPageProbe
 import me.rerere.rikkahub.data.deepseek.DeepSeekSignInToken
@@ -51,6 +52,18 @@ class DeepSeekSignInActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val web = webView
+                if (web != null && web.canGoBack()) {
+                    web.goBack()
+                    return
+                }
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+            }
+        })
 
         val density = resources.displayMetrics.density
         val root = LinearLayout(this).apply {
@@ -147,17 +160,6 @@ class DeepSeekSignInActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         handler.removeCallbacks(poller)
-    }
-
-    @Deprecated("WebView provides its own back navigation")
-    override fun onBackPressed() {
-        val web = webView
-        if (web != null && web.canGoBack()) {
-            web.goBack()
-            return
-        }
-        @Suppress("DEPRECATION")
-        super.onBackPressed()
     }
 
     override fun onDestroy() {
