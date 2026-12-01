@@ -312,7 +312,7 @@ private fun ChatListNormal(
         modifier = Modifier
             .fillMaxSize(),
     ) {
-        // 自动滚动到底部；发送过消息后改为用户消息置顶，回复不再跟随
+        // 自动滚动到底部；关掉这个设置时才把用户消息置顶，回复在它下面展开
         if (settings.displaySetting.enableAutoScroll) {
             LaunchedEffect(state) {
                 snapshotFlow { state.layoutInfo.visibleItemsInfo }.collect { visibleItemsInfo ->

@@ -46,4 +46,66 @@ class DeepSeekAuthPlanTest {
         )
         assertEquals(true, DeepSeekApiException(httpStatus = 401, code = 0, message = "Unauthorized").isAuthError())
     }
+
+    @Test
+    fun `a successful profile check proves the login is usable`() {
+        val result = Result.success(DeepSeekProfile(userId = "u1", name = "Rikka", email = "a@b.c"))
+
+        assertEquals(DeepSeekLoginState.USABLE, loginStateOf(result))
+    }
+
+    @Test
+    fun `only a definite auth error expires the login`() {
+        val expired = Result.failure<DeepSeekProfile>(
+            DeepSeekApiException(httpStatus = 401, code = 40003, message = "Authorization Failed")
+        )
+        assertEquals(DeepSeekLoginState.EXPIRED, loginStateOf(expired))
+    }
+
+    @Test
+    fun `a timeout or a bare WAF 403 leaves the login unknown, not expired`() {
+        val timeout = Result.failure<DeepSeekProfile>(java.io.IOException("timeout"))
+        val waf = Result.failure<DeepSeekProfile>(
+            DeepSeekApiException(httpStatus = 403, code = 0, message = "Forbidden")
+        )
+
+        assertEquals(DeepSeekLoginState.UNKNOWN, loginStateOf(timeout))
+        assertEquals(DeepSeekLoginState.UNKNOWN, loginStateOf(waf))
+    }
+
+    @Test
+    fun `sending skips accounts a previous attempt failed on`() {
+        val accounts = listOf(
+            account("a", DeepSeekTokenStatus.AVAILABLE),
+            account("b", DeepSeekTokenStatus.AVAILABLE),
+        )
+
+        assertEquals(listOf("a"), deepSeekCandidates(accounts, exclude = setOf("b")).map { it.id })
+    }
+
+    @Test
+    fun `an account marked invalid stays usable as a last resort`() {
+        val accounts = listOf(
+            account("dead", DeepSeekTokenStatus.INVALID),
+            account("off", DeepSeekTokenStatus.AVAILABLE, enabled = false),
+        )
+
+        assertEquals(listOf("dead"), deepSeekCandidates(accounts).map { it.id })
+    }
+
+    @Test
+    fun `healthy accounts come before one marked invalid`() {
+        val accounts = listOf(
+            account("dead", DeepSeekTokenStatus.INVALID),
+            account("ok", DeepSeekTokenStatus.AVAILABLE),
+        )
+
+        assertEquals(listOf("ok"), deepSeekCandidates(accounts).map { it.id })
+    }
+
+    private fun account(
+        id: String,
+        status: DeepSeekTokenStatus,
+        enabled: Boolean = true,
+    ) = DeepSeekAccount(id = id, enabled = enabled, status = status)
 }

@@ -29,3 +29,34 @@ internal class DeepSeekAuthPlan(preferred: DeepSeekAuthMode = DeepSeekAuthMode.E
 
     data class Step(val mode: DeepSeekAuthMode, val forceRefresh: Boolean)
 }
+
+/** 重新校验原始登录凭证的结果 */
+internal enum class DeepSeekLoginState { USABLE, EXPIRED, UNKNOWN }
+
+/**
+ * 只有明确的登录错误才算凭证过期。超时、断网、WAF 的裸 403 都只能算未知：
+ * 拿它判账号失效，一次网络抖动就会让用户被迫重新登录。
+ */
+internal fun loginStateOf(result: Result<DeepSeekProfile>): DeepSeekLoginState = result.fold(
+    onSuccess = { DeepSeekLoginState.USABLE },
+    onFailure = { error ->
+        if (error is DeepSeekApiException && error.isAuthError()) {
+            DeepSeekLoginState.EXPIRED
+        } else {
+            DeepSeekLoginState.UNKNOWN
+        }
+    },
+)
+
+/**
+ * 本次发送可以试的账号：启用、且本轮还没失败过的。
+ * 被判失效的排在后面，只有没有别的账号时才拿它再试一次 —— 失效是提示，不是永久封禁。
+ */
+internal fun deepSeekCandidates(
+    accounts: List<DeepSeekAccount>,
+    exclude: Set<String> = emptySet(),
+): List<DeepSeekAccount> {
+    val enabled = accounts.filter { it.enabled && it.id !in exclude }
+    val healthy = enabled.filter { it.status != DeepSeekTokenStatus.INVALID }
+    return healthy.ifEmpty { enabled }
+}

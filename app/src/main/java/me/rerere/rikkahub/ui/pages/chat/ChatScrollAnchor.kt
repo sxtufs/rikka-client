@@ -23,6 +23,7 @@ import kotlin.uuid.Uuid
 
 /**
  * 发送消息后把这条用户消息滚到列表顶部，回复在它下面往下长，列表不跟着滚。
+ * 设置里开着“自动滚到底部”时不用置顶，改为跟随底部（见 [followBottom]）。
  *
  * 用户消息下面的内容不够一屏时，在最后一条消息下方补上空白，用户消息才能停在顶部；
  * 回复变长时空白同步变短，总高度不变，列表也就不会动。
@@ -45,7 +46,27 @@ class ChatScrollAnchorState {
     internal var pinned = false
     internal var selfScrolling = false
 
+    /**
+     * 设置里开着“自动滚到底部”时，不置顶用户消息：回复跟随底部，和设置的描述一致。
+     * 关掉时才用置顶，让回复在用户消息下面展开。
+     */
+    var followBottom: Boolean by mutableStateOf(false)
+        private set
+
+    fun applyAutoScrollSetting(enabled: Boolean) {
+        followBottom = enabled
+        if (enabled) release()
+    }
+
+    /** 放弃置顶，列表回到跟随底部的行为 */
+    fun release() {
+        waitingForNewUserMessage = false
+        nodeId = null
+        pinned = false
+    }
+
     fun anchorNextUserMessage(nodes: List<MessageNode>) {
+        if (followBottom) return
         waitingForNewUserMessage = true
         lastUserNodeIdBeforeSend = nodes.lastOrNull { it.isAnchorable() }?.id
     }
@@ -68,6 +89,10 @@ class ChatScrollAnchorState {
     }
 
     private fun anchorTo(id: Uuid) {
+        if (followBottom) {
+            release()
+            return
+        }
         nodeId = id
         pinned = false
         scrollRequest++

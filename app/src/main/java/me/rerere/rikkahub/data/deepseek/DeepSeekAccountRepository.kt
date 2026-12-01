@@ -82,14 +82,28 @@ class DeepSeekAccountRepository internal constructor(
         }
     }
 
+    /** 请求成功后清掉之前的“失效”标记：账号又能用了，别让它一直停在过期状态 */
+    suspend fun markAvailable(accountId: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            updateAccount(accountId) {
+                if (it.status == DeepSeekTokenStatus.INVALID) {
+                    it.copy(status = DeepSeekTokenStatus.AVAILABLE)
+                } else {
+                    it
+                }
+            }
+        }
+    }
+
     /**
      * 对话接口拒绝了 token 时再确认一次：原始登录凭证还能换到用户信息，就说明只是这一轮
      * 运气不好（网页接口偶发 401 / WAF 拦了一下），不该把账号判死让用户重新登录。
+     * 校验本身失败（超时、断网、WAF）时返回 [DeepSeekLoginState.UNKNOWN]，同样不能判死。
      */
-    suspend fun isLoginUsable(account: DeepSeekAccount): Boolean = withContext(Dispatchers.IO) {
-        runCatching { client.fetchProfile(account.token, account.cookie) }
+    internal suspend fun checkLogin(account: DeepSeekAccount): DeepSeekLoginState = withContext(Dispatchers.IO) {
+        val result = runCatching { client.fetchProfile(account.token, account.cookie) }
             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-            .isSuccess
+        loginStateOf(result)
     }
 
     suspend fun remove(accountId: String) = withContext(Dispatchers.IO) {
@@ -110,9 +124,7 @@ class DeepSeekAccountRepository internal constructor(
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val current = _state.value
-                val candidates = current.accounts.filter {
-                    it.enabled && it.status != DeepSeekTokenStatus.INVALID && it.id !in exclude
-                }
+                val candidates = deepSeekCandidates(current.accounts, exclude)
                 if (candidates.isEmpty()) {
                     // 账号还在、只是被判失效时别说“没有登录”，那会让人以为账号被删了
                     if (current.accounts.any { it.enabled }) {

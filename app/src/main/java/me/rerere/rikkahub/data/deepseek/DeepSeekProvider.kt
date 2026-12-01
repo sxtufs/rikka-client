@@ -102,20 +102,24 @@ class DeepSeekProvider(
                     emitted = true
                     emit(chunk)
                 }
+                // 这一轮能正常跑完，说明账号没问题
+                if (account.status == DeepSeekTokenStatus.INVALID) repository.markAvailable(account.id)
                 return@flow
             } catch (e: Throwable) {
                 if (e is CancellationException) throw e
                 val authFailure = e is DeepSeekApiException && e.isAuthError()
-                // 只有确认原始登录凭证也失效才判死账号：网页接口偶发拒绝一次不该逼用户重新登录
-                val loginUsable = authFailure && repository.isLoginUsable(account)
-                if (authFailure && !loginUsable) repository.markInvalid(account.id)
-                // 登录还有效却被告知 token 无效，多半是缓存下来的会话/access token 过期了，换一个再来
-                if (loginUsable && !emitted && !retriedWithFreshSession) {
+                // 只有确认原始登录凭证过期才判死账号：网页接口偶发拒绝一次、校验时网络抖一下，
+                // 都不该让用户重新登录
+                val loginState = if (authFailure) repository.checkLogin(account) else DeepSeekLoginState.UNKNOWN
+                val loginExpired = loginState == DeepSeekLoginState.EXPIRED
+                if (loginExpired) repository.markInvalid(account.id)
+                // 登录还有效（或校验不了）却被告知 token 无效，多半是缓存下来的会话/access token 过期了
+                if (authFailure && !loginExpired && !emitted && !retriedWithFreshSession) {
                     retriedWithFreshSession = true
                     client.clearCachedSession(account.token, params.sessionId)
                     continue
                 }
-                if (authFailure && !emitted && !retriedWithAnotherAccount && !loginUsable) {
+                if (loginExpired && !emitted && !retriedWithAnotherAccount) {
                     retriedWithAnotherAccount = true
                     val other = runCatching {
                         repository.acquire(exclude = setOf(account.id))
