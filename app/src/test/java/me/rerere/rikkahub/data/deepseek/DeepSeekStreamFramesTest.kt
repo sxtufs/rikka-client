@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -98,5 +99,23 @@ class DeepSeekStreamFramesTest {
     @Test
     fun `unparseable body is not turned into a message`() {
         assertNull(deepSeekNonSseMessage("<html>gateway</html>", Json))
+    }
+
+    @Test
+    fun `expired login token is treated as an auth failure`() {
+        assertTrue(DeepSeekApiException(200, message = "INVALID_TOKEN").isDeepSeekAuthFailure())
+        assertTrue(DeepSeekApiException(200, 40003, "invalid token").isDeepSeekAuthFailure())
+        assertTrue(DeepSeekApiException(200, message = "Token expired").isDeepSeekAuthFailure())
+        assertTrue(DeepSeekApiException(401, message = "unauthorized").isDeepSeekAuthFailure())
+        assertTrue(DeepSeekApiException(403, message = "forbidden").isDeepSeekAuthFailure())
+        assertTrue(DeepSeekApiException(200, message = "Login required").isDeepSeekAuthFailure())
+    }
+
+    @Test
+    fun `other failures are not treated as auth failures`() {
+        assertFalse(DeepSeekApiException(200, 5, "user is muted").isDeepSeekAuthFailure())
+        assertFalse(DeepSeekApiException(200, 40003, "request failed").isDeepSeekAuthFailure())
+        assertFalse(DeepSeekApiException(400, message = "invalid model").isDeepSeekAuthFailure())
+        assertFalse(IllegalStateException("INVALID_TOKEN").isDeepSeekAuthFailure())
     }
 }

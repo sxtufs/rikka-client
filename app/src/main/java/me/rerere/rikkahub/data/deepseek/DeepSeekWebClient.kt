@@ -26,10 +26,15 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.random.Random
+import java.util.concurrent.ConcurrentHashMap
 
 private const val MAX_EMPTY_ATTEMPTS = 3
 private const val MAX_BODY_SNIPPET = 2000
 private val RESPONSE_MESSAGE_ID = Regex("\"response_message_id\"\\s*:\\s*\"?(\\d+)\"?")
+private const val USER_PATH = "/api/v0/users/current"
+
+/** `/api/v0/users/current` 换来的 access token 有效期一小时，提前一点刷新 */
+private const val ACCESS_TOKEN_TTL_MS = 50 * 60 * 1000L
 
 class DeepSeekApiException(
     val httpStatus: Int,
@@ -55,13 +60,39 @@ class DeepSeekWebClient(
     private val json: Json,
 ) {
     private val sessions = DeepSeekSessionCache()
+    private val accessTokens = ConcurrentHashMap<String, CachedAccessToken>()
+
+    private data class CachedAccessToken(val token: String, val expiresAt: Long)
+
+    /**
+     * 网页登录拿到的 `userToken` 是长期有效的刷新凭证，对话接口却要求用它向 `/api/v0/users/current`
+     * 换来的 access token（有效期约一小时）。直接拿 `userToken` 打对话接口能撑一阵，之后就一直
+     * 返回 INVALID_TOKEN；这里缓存换来的 access token，过期或鉴权失败时再换一次。
+     */
+    private fun accessToken(userToken: String, cookie: String, forceRefresh: Boolean = false): String {
+        val cached = accessTokens[userToken]
+        if (!forceRefresh && cached != null && System.currentTimeMillis() < cached.expiresAt) {
+            return cached.token
+        }
+        val fresh = request(userToken, cookie, "GET", USER_PATH)?.stringField("token")
+            ?.takeIf { it.isNotBlank() }
+        if (fresh != null) {
+            accessTokens[userToken] = CachedAccessToken(fresh, System.currentTimeMillis() + ACCESS_TOKEN_TTL_MS)
+            return fresh
+        }
+        accessTokens.remove(userToken)
+        return cached?.token ?: userToken
+    }
 
     private fun parentIdValue(id: String?): JsonElement {
         if (id == null) return JsonNull
         return id.toLongOrNull()?.let { JsonPrimitive(it) } ?: JsonPrimitive(id)
     }
     suspend fun fetchProfile(token: String, cookie: String): DeepSeekProfile = withContext(Dispatchers.IO) {
-        val bizData = request(token, cookie, "GET", "/api/v0/users/current")
+        val bizData = request(token, cookie, "GET", USER_PATH)
+        bizData?.stringField("token")?.takeIf { it.isNotBlank() }?.let {
+            accessTokens[token] = CachedAccessToken(it, System.currentTimeMillis() + ACCESS_TOKEN_TTL_MS)
+        }
         val user = bizData?.get("user")?.takeIf { it is JsonObject } ?: bizData
         DeepSeekProfile(
             userId = user?.stringField("id").orEmpty(),
@@ -74,7 +105,8 @@ class DeepSeekWebClient(
     }
 
     suspend fun createSession(token: String, cookie: String): String = withContext(Dispatchers.IO) {
-        val bizData = request(token, cookie, "POST", "/api/v0/chat_session/create", buildJsonObject {})
+        val auth = accessToken(token, cookie)
+        val bizData = request(auth, cookie, "POST", "/api/v0/chat_session/create", buildJsonObject {})
         bizData?.get("chat_session")?.stringField("id")
             ?: throw DeepSeekApiException(200, message = "DeepSeek did not return a chat session id")
     }
@@ -82,7 +114,8 @@ class DeepSeekWebClient(
     suspend fun deleteSession(token: String, cookie: String, sessionId: String) {
         withContext(Dispatchers.IO) {
             runCatching {
-                request(token, cookie, "POST", "/api/v0/chat_session/delete", buildJsonObject {
+                val auth = accessToken(token, cookie)
+                request(auth, cookie, "POST", "/api/v0/chat_session/delete", buildJsonObject {
                     put("chat_session_id", sessionId)
                 })
             }
@@ -108,6 +141,7 @@ class DeepSeekWebClient(
     ): Flow<DeepSeekStreamEvent> = flow {
         var attempt = 0
         var staleSessionRetried = false
+        var tokenRefreshed = false
         while (true) {
             var deltas = 0
             var nonSseBody = ""
@@ -115,10 +149,11 @@ class DeepSeekWebClient(
             val cached = sessionKey?.let { sessions.get(it) }
             val reuse = canReuseSession(cached, prompt)
             val sessionId = if (reuse) cached!!.sessionId else createSession(token, cookie)
+            val auth = accessToken(token, cookie)
             val sentPrompt = if (reuse) prompt.substring(cached!!.sentPrompt.length).trimStart() else prompt
             var keepSession = false
             try {
-                val challenge = createPowChallenge(token, cookie)
+                val challenge = createPowChallenge(auth, cookie)
                 val answer = DeepSeekPow.solve(challenge)
                 // 浏览器在拿到 pow 结果后会停几十到几百毫秒再发请求，紧密连发容易被当成脚本
                 delay(Random.nextLong(80, 320))
@@ -133,7 +168,7 @@ class DeepSeekWebClient(
                     put("action", JsonNull)
                     put("preempt", false)
                 }
-                val request = requestBuilder(token, cookie, "POST", COMPLETION_PATH, body)
+                val request = requestBuilder(auth, cookie, "POST", COMPLETION_PATH, body)
                     .header("x-ds-pow-response", powResponseHeader(challenge, answer))
                     .build()
                 client.newCall(request).execute().use { response ->
@@ -194,12 +229,21 @@ class DeepSeekWebClient(
                 }
             } catch (e: Throwable) {
                 sessionKey?.let { sessions.remove(it) }
+                // access token 每小时过期：重新用 userToken 换一次再试，而不是把 INVALID_TOKEN 丢给用户
+                if (e.isDeepSeekAuthFailure() && !tokenRefreshed) {
+                    tokenRefreshed = true
+                    accessTokens.remove(token)
+                    continue
+                }
                 // 复用的会话可能已在服务端失效：丢掉缓存后用新会话把完整 prompt 再发一次
                 val retryable = reuse && !staleSessionRetried && e !is CancellationException &&
                     (e !is DeepSeekApiException || e.httpStatus != 401 && e.httpStatus != 403)
                 if (retryable) {
                     staleSessionRetried = true
                     continue
+                }
+                if (e.isDeepSeekAuthFailure()) {
+                    throw DeepSeekApiException(401, 40003, "The DeepSeek login expired. Sign in again.")
                 }
                 throw e
             } finally {

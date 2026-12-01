@@ -115,3 +115,24 @@ internal fun JsonElement.messageText(): String = when (this) {
 }
 
 private fun JsonObject.errorText(): String? = (this["error"])?.messageText()
+
+/** HTTP 里表示“凭证不被接受”的状态码 */
+private val AUTH_REQUIRED_STATUSES = setOf(401, 403)
+
+/** 上游把凭证问题写在 message 里的常见措辞 */
+private val AUTH_MESSAGE_MARKERS = listOf(
+    "invalid_token",
+    "invalid token",
+    "token expired",
+    "unauthorized",
+    "not logged in",
+    "login required",
+)
+
+/** 网页登录过期时上游会拒掉请求，需要重新换取 access token 再试 */
+internal fun Throwable.isDeepSeekAuthFailure(): Boolean {
+    if (this !is DeepSeekApiException) return false
+    if (httpStatus in AUTH_REQUIRED_STATUSES) return true
+    val text = message.orEmpty().lowercase()
+    return AUTH_MESSAGE_MARKERS.any { text.contains(it) }
+}
