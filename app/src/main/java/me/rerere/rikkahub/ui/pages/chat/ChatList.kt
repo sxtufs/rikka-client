@@ -282,7 +282,7 @@ private fun ChatListNormal(
     var showExportSheet by remember { mutableStateOf(false) }
 
     // 自动跟随键盘滚动
-    ImeLazyListAutoScroller(lazyListState = state)
+    ImeLazyListAutoScroller(lazyListState = state, canScroll = scrollAnchor::allowsImeScroll)
 
     // 发送后用户消息置顶，最后一条消息把下面不够一屏的部分用空白补上
     val lastNodeMinHeight = scrollAnchor.rememberLastNodeMinHeight(
@@ -312,20 +312,18 @@ private fun ChatListNormal(
         modifier = Modifier
             .fillMaxSize(),
     ) {
-        // 自动滚动到底部；关掉这个设置时才把用户消息置顶，回复在它下面展开
-        if (settings.displaySetting.enableAutoScroll) {
-            LaunchedEffect(state) {
-                // 只看当前布局不够：回复一长，内容就超出视口，isAtBottom 立刻变成 false，之后就再也不跟了。
-                // 记住上一次布局是否贴底，流式追加时继续跟随；用户主动往上滑后 isScrollInProgress 会把它置 false。
-                var wasAtBottom: Boolean? = null
-                snapshotFlow { state.layoutInfo.visibleItemsInfo }.collect { visibleItemsInfo ->
-                    val atBottom = visibleItemsInfo.isAtBottom()
-                    if (!state.isScrollInProgress && loadingState && wasAtBottom == true) {
-                        val lastIndex = (state.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                        state.requestScrollToItem(lastIndex)
-                    }
-                    wasAtBottom = atBottom
+        // 停在底部时跟随输出；有置顶的用户消息时回复在它下面展开，不跟随
+        LaunchedEffect(state) {
+            // 只看当前布局不够：回复一长，内容就超出视口，isAtBottom 立刻变成 false，之后就再也不跟了。
+            // 记住上一次布局是否贴底，流式追加时继续跟随；用户主动往上滑后 isScrollInProgress 会把它置 false。
+            var wasAtBottom: Boolean? = null
+            snapshotFlow { state.layoutInfo.visibleItemsInfo }.collect { visibleItemsInfo ->
+                val atBottom = visibleItemsInfo.isAtBottom()
+                if (!state.isScrollInProgress && loadingState && scrollAnchor.nodeId == null && wasAtBottom == true) {
+                    val lastIndex = (state.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                    state.requestScrollToItem(lastIndex)
                 }
+                wasAtBottom = atBottom
             }
         }
 
@@ -366,6 +364,7 @@ private fun ChatListNormal(
                 ) {
                     ListSelectableItem(
                         key = node.id,
+                        modifier = if (node.id == scrollAnchor.nodeId) Modifier.chatAnchorMessage(scrollAnchor) else Modifier,
                         onSelectChange = {
                             if (!selectedItems.contains(node.id)) {
                                 selectedItems.add(node.id)

@@ -39,7 +39,6 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +74,7 @@ import me.rerere.hugeicons.stroke.MessageAdd01
 import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Share04
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.ChatScrollMode
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
@@ -309,11 +309,8 @@ private fun ChatPageContent(
     // 列表滚到标题栏下面时才显示胶囊背景，空页面或在顶部时按钮直接浮在背景上
     // 概览页有自己的列表，切过去后跟着它判断
     val previewListState = rememberLazyListState()
-    val chatScrollAnchor = remember { ChatScrollAnchorState() }
-    SideEffect {
-        if (chatScrollAnchor.followBottom != setting.displaySetting.enableAutoScroll) {
-            chatScrollAnchor.applyAutoScrollSetting(setting.displaySetting.enableAutoScroll)
-        }
+    val chatScrollAnchor = remember(setting.displaySetting.chatScrollMode) {
+        ChatScrollAnchorState(followReply = setting.displaySetting.chatScrollMode == ChatScrollMode.FOLLOW_REPLY)
     }
     val listScrolledUnderTopBar by remember(chatListState, previewListState) {
         derivedStateOf {
