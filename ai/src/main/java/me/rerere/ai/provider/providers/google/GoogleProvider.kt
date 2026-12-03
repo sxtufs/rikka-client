@@ -495,7 +495,12 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
     fun buildCompletionRequestBody(
         messages: List<UIMessage>,
         params: TextGenerationParams,
-        safetyCategories: List<String> = GOOGLE_SAFETY_CATEGORIES,
+    ): JsonObject = buildCompletionRequestBody(messages, params, GOOGLE_SAFETY_CATEGORIES, false)
+
+    fun buildCompletionRequestBody(
+        messages: List<UIMessage>,
+        params: TextGenerationParams,
+        safetyCategories: List<String>,
     ): JsonObject = buildCompletionRequestBody(messages, params, safetyCategories, false)
 
     fun buildCompletionRequestBody(
