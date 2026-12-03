@@ -43,6 +43,7 @@ import me.rerere.rikkahub.data.ai.transformers.transforms
 import me.rerere.rikkahub.data.ai.transformers.visualTransforms
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
+import me.rerere.rikkahub.data.deepseek.DeepSeekToolDisclosure
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryFile
@@ -84,6 +85,8 @@ class ChatRequestFactory(
     templateTransformer: TemplateTransformer,
     workspaceRepository: WorkspaceRepository,
 ) {
+    private val toolSchemaJson = kotlinx.serialization.json.Json
+
     private val inputTransformers: List<InputMessageTransformer> = listOf(
         TimeReminderTransformer,
         PromptInjectionTransformer,
@@ -122,7 +125,14 @@ class ChatRequestFactory(
                 model = model,
                 conversationId = conversation.id,
                 workspaceCwd = conversation.workspaceCwd,
-            ),
+            ).let { tools ->
+                // 网页版 DeepSeek 没有独立的工具通道，定义全写进 prompt；工具多时改为索引 + load_tools 按需加载
+                if (provider is ProviderSetting.DeepSeekWeb) {
+                    DeepSeekToolDisclosure.disclose(tools, toolSchemaJson)
+                } else {
+                    tools
+                }
+            },
         )
     }
 

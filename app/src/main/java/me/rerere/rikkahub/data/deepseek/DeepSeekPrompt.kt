@@ -16,6 +16,12 @@ import me.rerere.ai.ui.UIMessagePart
  * 工具调用按 [DeepSeekToolProtocol] 的 `<tool_call>` 块写回，模型才能在下一轮回看自己做过什么。
  */
 internal object DeepSeekPrompt {
+    /** 单个工具结果写进 prompt 的上限；超出部分截断并留一句提示，避免一轮读大文件就撑爆输入。 */
+    const val MAX_TOOL_RESULT_CHARS = 8_000
+
+    /** [DeepSeekToolDisclosure.TOOL_NAME] 的返回就是工具定义本身，放宽上限但也留个边界。 */
+    const val MAX_TOOL_SCHEMA_CHARS = 32_000
+
     fun build(messages: List<UIMessage>, tools: List<Tool>, json: Json): String {
         val system = messages.filter { it.role == MessageRole.SYSTEM }
             .mapNotNull { it.plainText() }
@@ -66,7 +72,16 @@ internal object DeepSeekPrompt {
             .map { it.text }
             .filter { it.isNotBlank() }
             .joinToString("\n")
-        return text.ifBlank { "(no output)" }
+        if (text.isBlank()) return "(no output)"
+        val limit = if (tool.toolName == DeepSeekToolDisclosure.TOOL_NAME) {
+            MAX_TOOL_SCHEMA_CHARS
+        } else {
+            MAX_TOOL_RESULT_CHARS
+        }
+        if (text.length <= limit) return text
+        val omitted = text.length - limit
+        return text.take(limit) +
+            "\n[Output truncated: $omitted more characters. Read the rest in smaller pieces if needed.]"
     }
 
     private fun UIMessage.plainText(): String? {

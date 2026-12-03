@@ -1,12 +1,9 @@
 package me.rerere.rikkahub.data.deepseek
 
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
-import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 
 internal data class DeepSeekToolCall(
@@ -42,16 +39,18 @@ internal object DeepSeekToolProtocol {
         appendLine("- After a \"Tool result (...)\" message, use it and either answer the user or call more tools.")
         appendLine("- Only call a tool when it is useful; answer directly when no tool is needed.")
         appendLine("Available tools:")
-        tools.forEach { tool ->
-            val schema = json.encodeToJsonElement(tool.parameters() ?: InputSchema.Obj(JsonObject(emptyMap())))
-            val definition = JsonObject(
-                mapOf(
-                    "name" to JsonPrimitive(tool.name),
-                    "description" to JsonPrimitive(tool.description),
-                    "parameters" to schema,
-                )
+        if (DeepSeekToolDisclosure.appliesTo(tools)) {
+            appendLine(DeepSeekToolDisclosure.indexLines(tools))
+            appendLine(
+                "The parameter schemas above are omitted to save context. Call " +
+                    "${DeepSeekToolDisclosure.TOOL_NAME} with the tool names you need to get their schemas, " +
+                    "then call them."
             )
-            appendLine(definition.toString())
+            tools.filter { it.name == DeepSeekToolDisclosure.TOOL_NAME }
+                .forEach { appendLine(DeepSeekToolDisclosure.definition(it, json)) }
+        } else {
+            tools.sortedBy { it.name }
+                .forEach { appendLine(DeepSeekToolDisclosure.definition(it, json)) }
         }
     }
 

@@ -90,6 +90,63 @@ class DeepSeekPromptTest {
     }
 
     @Test
+    fun `many tools are listed by index and schemas load on demand`() {
+        val tools = (1..DeepSeekToolDisclosure.MIN_TOOLS + 1).map { tool("tool_$it") }
+        val prompt = DeepSeekPrompt.build(
+            messages = listOf(UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Text("go")))),
+            tools = DeepSeekToolDisclosure.disclose(tools, json),
+            json = json,
+        )
+        assertTrue(prompt.contains("- tool_1 — Does tool_1 things"))
+        assertTrue(prompt.contains("\"name\":\"${DeepSeekToolDisclosure.TOOL_NAME}\""))
+        assertFalse(prompt.contains("\"name\":\"tool_1\""))
+    }
+
+    @Test
+    fun `few tools keep their full schemas`() {
+        val tools = (1..DeepSeekToolDisclosure.MIN_TOOLS).map { tool("tool_$it") }
+        val prompt = DeepSeekPrompt.build(
+            messages = listOf(UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Text("go")))),
+            tools = DeepSeekToolDisclosure.disclose(tools, json),
+            json = json,
+        )
+        assertTrue(prompt.contains("\"name\":\"tool_1\""))
+        assertFalse(prompt.contains("\"name\":\"${DeepSeekToolDisclosure.TOOL_NAME}\""))
+    }
+
+    @Test
+    fun `oversized tool output is truncated with a note`() {
+        val kept = "a".repeat(DeepSeekPrompt.MAX_TOOL_RESULT_CHARS)
+        val prompt = DeepSeekPrompt.build(
+            messages = listOf(
+                UIMessage(
+                    role = MessageRole.ASSISTANT,
+                    parts = listOf(
+                        UIMessagePart.Tool(
+                            toolCallId = "c",
+                            toolName = "read_file",
+                            input = "{}",
+                            output = listOf(UIMessagePart.Text(kept + "b".repeat(100))),
+                        )
+                    ),
+                ),
+            ),
+            tools = listOf(listFilesTool),
+            json = json,
+        )
+        assertTrue(prompt.contains(kept))
+        assertFalse(prompt.contains(kept + "b"))
+        assertTrue(prompt.contains("[Output truncated: 100 more characters."))
+    }
+
+    private fun tool(name: String) = Tool(
+        name = name,
+        description = "Does $name things.",
+        parameters = { InputSchema.Obj(properties = kotlinx.serialization.json.JsonObject(emptyMap())) },
+        execute = { emptyList() },
+    )
+
+    @Test
     fun `empty conversation still produces a usable prompt`() {
         assertTrue(DeepSeekPrompt.build(emptyList(), emptyList(), json).isNotBlank())
     }

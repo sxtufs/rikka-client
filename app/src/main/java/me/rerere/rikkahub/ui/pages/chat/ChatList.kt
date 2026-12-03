@@ -315,14 +315,16 @@ private fun ChatListNormal(
         // 自动滚动到底部；关掉这个设置时才把用户消息置顶，回复在它下面展开
         if (settings.displaySetting.enableAutoScroll) {
             LaunchedEffect(state) {
+                // 只看当前布局不够：回复一长，内容就超出视口，isAtBottom 立刻变成 false，之后就再也不跟了。
+                // 记住上一次布局是否贴底，流式追加时继续跟随；用户主动往上滑后 isScrollInProgress 会把它置 false。
+                var wasAtBottom: Boolean? = null
                 snapshotFlow { state.layoutInfo.visibleItemsInfo }.collect { visibleItemsInfo ->
-                    // println("is bottom = ${visibleItemsInfo.isAtBottom()}, scroll = ${state.isScrollInProgress}, can_scroll = ${state.canScrollForward}, loading = $loading")
-                    if (!state.isScrollInProgress && loadingState && scrollAnchor.nodeId == null) {
-                        if (visibleItemsInfo.isAtBottom()) {
-                            state.requestScrollToItem(conversationUpdated.messageNodes.lastIndex + 10)
-                            // Log.i(TAG, "ChatList: scroll to ${conversationUpdated.messageNodes.lastIndex}")
-                        }
+                    val atBottom = visibleItemsInfo.isAtBottom()
+                    if (!state.isScrollInProgress && loadingState && wasAtBottom == true) {
+                        val lastIndex = (state.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                        state.requestScrollToItem(lastIndex)
                     }
+                    wasAtBottom = atBottom
                 }
             }
         }
