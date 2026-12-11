@@ -103,10 +103,31 @@ internal fun deepSeekNonSseMessage(payload: String, json: Json): DeepSeekNonSseF
             ?: deepSeekStreamFailure("error", envelope)?.message
             ?: "DeepSeek rejected the request."
     }
-    return DeepSeekNonSseFailure(message = message, code = if (code != 0) code else bizCode)
+    val rateLimited = bizCode == 5 || isDeepSeekRateLimitText(bizMessage) || isDeepSeekRateLimitText(message)
+    return DeepSeekNonSseFailure(message = message, code = if (code != 0) code else bizCode, rateLimited = rateLimited)
 }
 
-internal data class DeepSeekNonSseFailure(val message: String, val code: Int)
+internal data class DeepSeekNonSseFailure(
+    val message: String,
+    val code: Int,
+    /** 账号被静音或限流时为 true：换账号才可能继续 */
+    val rateLimited: Boolean = false,
+)
+
+/** 上游用词很随意：“消息发送过于频繁”“rate_limit_reached”“user is muted”都表示同一件事 */
+internal fun isDeepSeekRateLimitText(text: String?): Boolean {
+    val lowered = text?.lowercase() ?: return false
+    return RATE_LIMIT_MARKERS.any { lowered.contains(it) }
+}
+
+private val RATE_LIMIT_MARKERS = listOf(
+    "rate limit",
+    "rate_limit",
+    "too frequent",
+    "too many",
+    "frequently",
+    "muted",
+)
 
 internal fun JsonElement.messageText(): String = when (this) {
     is JsonPrimitive -> contentOrNull?.takeIf { it.isNotBlank() } ?: "DeepSeek returned an error."

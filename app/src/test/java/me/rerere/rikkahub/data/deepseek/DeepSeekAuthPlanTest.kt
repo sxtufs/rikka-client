@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.deepseek
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DeepSeekAuthPlanTest {
@@ -101,6 +102,57 @@ class DeepSeekAuthPlanTest {
         )
 
         assertEquals(listOf("ok"), deepSeekCandidates(accounts).map { it.id })
+    }
+
+    @Test
+    fun `an account in rate limit cooldown steps aside for a ready one`() {
+        val now = 1_000_000L
+        val accounts = listOf(
+            account("cool", DeepSeekTokenStatus.AVAILABLE).copy(cooldownUntil = now + 30_000),
+            account("ready", DeepSeekTokenStatus.AVAILABLE),
+        )
+
+        assertEquals(listOf("ready"), deepSeekCandidates(accounts, now = now).map { it.id })
+    }
+
+    @Test
+    fun `accounts still usable once every cooldown has run out`() {
+        val now = 1_000_000L
+        val accounts = listOf(
+            account("cool", DeepSeekTokenStatus.AVAILABLE).copy(cooldownUntil = now - 1),
+        )
+
+        assertEquals(listOf("cool"), deepSeekCandidates(accounts, now = now).map { it.id })
+    }
+
+    @Test
+    fun `all accounts cooling down still get one attempt`() {
+        val now = 1_000_000L
+        val accounts = listOf(
+            account("a", DeepSeekTokenStatus.AVAILABLE).copy(cooldownUntil = now + 30_000),
+            account("b", DeepSeekTokenStatus.AVAILABLE).copy(cooldownUntil = now + 10_000),
+        )
+
+        assertEquals(listOf("a", "b"), deepSeekCandidates(accounts, now = now).map { it.id })
+    }
+
+    @Test
+    fun `rate limit error says how long to wait`() {
+        val now = 1_000_000L
+        val error = deepSeekRateLimitError(until = now + 42_000, now = now)
+
+        assertTrue(error.rateLimited)
+        assertTrue(error.message!!.contains("Try again in 42s"))
+        // 不是登录问题，不能被当成失效凭证
+        assertFalse(error.isAuthError())
+    }
+
+    @Test
+    fun `rate limit error without a cooldown still gives advice`() {
+        val error = deepSeekRateLimitError(until = null)
+
+        assertTrue(error.rateLimited)
+        assertTrue(error.message!!.contains("rate limiting"))
     }
 
     private fun account(

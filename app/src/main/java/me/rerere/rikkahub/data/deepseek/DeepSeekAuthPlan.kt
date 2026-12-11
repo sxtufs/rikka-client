@@ -51,12 +51,33 @@ internal fun loginStateOf(result: Result<DeepSeekProfile>): DeepSeekLoginState =
 /**
  * 本次发送可以试的账号：启用、且本轮还没失败过的。
  * 被判失效的排在后面，只有没有别的账号时才拿它再试一次 —— 失效是提示，不是永久封禁。
+ * 刚被限流冷却的账号排在最后：还有别的账号时先换人，全都在冷却才回到它们。
  */
 internal fun deepSeekCandidates(
     accounts: List<DeepSeekAccount>,
     exclude: Set<String> = emptySet(),
+    now: Long = System.currentTimeMillis(),
 ): List<DeepSeekAccount> {
     val enabled = accounts.filter { it.enabled && it.id !in exclude }
     val healthy = enabled.filter { it.status != DeepSeekTokenStatus.INVALID }
-    return healthy.ifEmpty { enabled }
+    val ready = healthy.filterNot { it.isCoolingDown(now) }
+    return ready.ifEmpty { healthy.ifEmpty { enabled } }
 }
+
+/**
+ * 所有账号都在限流冷却里：说清楚还要等多久，别让用户以为要重新登录。
+ * 括号里带上游原文的写法已经清理过，这里同样只给一句话。
+ */
+internal fun deepSeekRateLimitError(until: Long?, now: Long = System.currentTimeMillis()) =
+    DeepSeekApiException(
+        httpStatus = 429,
+        message = if (until != null && until > now) {
+            val seconds = (until - now + 999) / 1000
+            "Every DeepSeek account is rate limited right now. Try again in ${seconds}s, " +
+                "or sign in with another account."
+        } else {
+            "DeepSeek is rate limiting this account. Wait a minute and try again, " +
+                "or sign in with another account."
+        },
+        rateLimited = true,
+    )

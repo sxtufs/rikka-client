@@ -43,6 +43,8 @@ class DeepSeekApiException(
     val httpStatus: Int,
     val code: Int = 0,
     message: String,
+    /** 服务端明确表示“太快了”：这一轮不是账号或会话的问题，重发只会更糟，要换账号或等一会儿 */
+    val rateLimited: Boolean = false,
 ) : Exception(message)
 
 sealed interface DeepSeekStreamEvent {
@@ -106,6 +108,13 @@ class DeepSeekWebClient(
         accessTokens.remove(userToken)
         sessionKey?.let { sessions.remove(it) }
     }
+
+    /**
+     * 这一轮的 prompt 是否还能只发新增的尾部。发不了尾部就要把整段对话重发一次，
+     * 调用方据此决定要不要先按 [DeepSeekPrompt.MAX_TRANSCRIPT_CHARS] 裁掉中段历史。
+     */
+    internal fun canReuseSession(sessionKey: String?, prompt: String): Boolean =
+        sessionKey != null && canReuseSession(sessions.get(sessionKey), prompt)
 
     private fun parentIdValue(id: String?): JsonElement {
         if (id == null) return JsonNull
@@ -295,7 +304,7 @@ class DeepSeekWebClient(
                 }
                 // 复用的会话可能已在服务端失效：丢掉缓存后用新会话把完整 prompt 再发一次
                 val retryable = reuse && !staleSessionRetried && e !is CancellationException &&
-                    (e !is DeepSeekApiException || e.httpStatus != 401 && e.httpStatus != 403)
+                    (e !is DeepSeekApiException || e.httpStatus != 401 && e.httpStatus != 403 && !e.rateLimited)
                 if (retryable) {
                     staleSessionRetried = true
                     continue
@@ -317,6 +326,7 @@ class DeepSeekWebClient(
                     httpStatus = 200,
                     message = "DeepSeek returned an empty reply three times. The account is probably rate limited; " +
                         "wait a minute and try again.",
+                    rateLimited = true,
                 )
             }
             delay(600L * attempt)
@@ -334,7 +344,9 @@ class DeepSeekWebClient(
         val data = runCatching { json.parseToJsonElement(payload) }.getOrNull()
         if (data != null) {
             val failure = deepSeekStreamFailure(event, data)
-            if (failure != null) throw DeepSeekApiException(200, message = failure.message)
+            if (failure != null) {
+                throw DeepSeekApiException(200, message = failure.message, rateLimited = failure.rateLimited)
+            }
         } else if (event == "error") {
             throw DeepSeekApiException(200, message = payload.ifBlank { "DeepSeek returned an error." })
         }
@@ -348,7 +360,7 @@ class DeepSeekWebClient(
             httpStatus = 200,
             message = "Unexpected DeepSeek response: ${raw.trim().take(200)}",
         )
-        return DeepSeekApiException(200, failure.code, failure.message)
+        return DeepSeekApiException(200, failure.code, failure.message, rateLimited = failure.rateLimited)
     }
 
     private fun createPowChallenge(token: String, cookie: String): DeepSeekPowChallenge {
@@ -452,7 +464,12 @@ class DeepSeekWebClient(
         val businessCode = (envelope?.get("code") as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
         val message = (envelope?.get("msg") as? JsonPrimitive)?.contentOrNull
             ?: text.take(300).ifBlank { "DeepSeek request failed with HTTP ${this.code}" }
-        return DeepSeekApiException(httpStatus = this.code, code = businessCode, message = message)
+        return DeepSeekApiException(
+            httpStatus = this.code,
+            code = businessCode,
+            message = message,
+            rateLimited = this.code == 429 || isDeepSeekRateLimitText(message),
+        )
     }
 
     private fun JsonElement.stringField(name: String): String? {

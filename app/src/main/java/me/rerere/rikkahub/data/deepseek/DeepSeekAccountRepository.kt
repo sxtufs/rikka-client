@@ -82,18 +82,40 @@ class DeepSeekAccountRepository internal constructor(
         }
     }
 
-    /** 请求成功后清掉之前的“失效”标记：账号又能用了，别让它一直停在过期状态 */
+    /** 请求成功后清掉之前的“失效”标记和限流冷却：账号又能用了，别让它一直停在过期状态 */
     suspend fun markAvailable(accountId: String) = withContext(Dispatchers.IO) {
         mutex.withLock {
             updateAccount(accountId) {
-                if (it.status == DeepSeekTokenStatus.INVALID) {
-                    it.copy(status = DeepSeekTokenStatus.AVAILABLE)
+                if (it.status == DeepSeekTokenStatus.INVALID || it.cooldownUntil != null) {
+                    it.copy(status = DeepSeekTokenStatus.AVAILABLE, cooldownUntil = null)
                 } else {
                     it
                 }
             }
         }
     }
+
+    /**
+     * 服务端说“太快了”：这个账号先冷却一阵，下一轮自动换别的账号；
+     * 全都在冷却时 [acquire] 会给出还要等多久。
+     */
+    suspend fun markRateLimited(
+        accountId: String,
+        cooldownMs: Long = RATE_LIMIT_COOLDOWN_MS,
+    ) = withContext(Dispatchers.IO) {
+        val until = System.currentTimeMillis() + cooldownMs
+        mutex.withLock {
+            updateAccount(accountId) { it.copy(cooldownUntil = until) }
+        }
+    }
+
+    /** 最近一个账号冷却结束的时间；没有账号在冷却时为 null */
+    fun cooldownUntil(now: Long = System.currentTimeMillis()): Long? =
+        _state.value.accounts
+            .filter { it.enabled }
+            .mapNotNull { it.cooldownUntil }
+            .filter { it > now }
+            .minOrNull()
 
     /**
      * 对话接口拒绝了 token 时再确认一次：原始登录凭证还能换到用户信息，就说明只是这一轮
@@ -124,6 +146,12 @@ class DeepSeekAccountRepository internal constructor(
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val current = _state.value
+                // 换过账号还是没人可用：不是登录问题，是都在限流冷却，直接说还要等多久
+                if (exclude.isNotEmpty() &&
+                    deepSeekCandidates(current.accounts, exclude).none { !it.isCoolingDown() }
+                ) {
+                    cooldownUntil()?.let { throw deepSeekRateLimitError(it) }
+                }
                 val candidates = deepSeekCandidates(current.accounts, exclude)
                 if (candidates.isEmpty()) {
                     // 账号还在、只是被判失效时别说“没有登录”，那会让人以为账号被删了
@@ -172,3 +200,6 @@ class DeepSeekAccountRepository internal constructor(
  */
 internal fun DeepSeekApiException.isAuthError(): Boolean =
     httpStatus == 401 || code == 40003 || code == 40001 || (httpStatus == 403 && code != 0)
+
+/** 被限流后让账号歇多久：网页端提示的都是“一分钟”，再长就白白耽误用户 */
+internal const val RATE_LIMIT_COOLDOWN_MS = 60_000L

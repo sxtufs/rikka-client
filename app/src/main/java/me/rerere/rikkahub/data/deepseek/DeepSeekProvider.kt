@@ -107,6 +107,20 @@ class DeepSeekProvider(
                 return@flow
             } catch (e: Throwable) {
                 if (e is CancellationException) throw e
+                if (e is DeepSeekApiException && e.rateLimited) {
+                    repository.markRateLimited(account.id)
+                    if (!emitted && !retriedWithAnotherAccount) {
+                        retriedWithAnotherAccount = true
+                        val other = runCatching {
+                            repository.acquire(exclude = setOf(account.id))
+                        }.getOrNull()
+                        if (other != null) {
+                            account = other
+                            continue
+                        }
+                    }
+                    throw deepSeekRateLimitError(repository.cooldownUntil())
+                }
                 val authFailure = e is DeepSeekApiException && e.isAuthError()
                 // 只有确认原始登录凭证过期才判死账号：网页接口偶发拒绝一次、校验时网络抖一下，
                 // 都不该让用户重新登录
@@ -140,7 +154,14 @@ class DeepSeekProvider(
         params: TextGenerationParams,
         tools: List<Tool>,
     ): Flow<StreamChunk> = flow {
-        val prompt = DeepSeekPrompt.build(messages, tools, json)
+        val fullPrompt = DeepSeekPrompt.build(messages, tools, json)
+        // 会话还能复用时只发新增的尾部；会话过期后要整段重发，先按上限裁掉中段历史，
+        // 否则一次 POST 十几万字符的 prompt 最容易换来空回复和限流
+        val prompt = if (client.canReuseSession(params.sessionId, fullPrompt)) {
+            fullPrompt
+        } else {
+            DeepSeekPrompt.build(messages, tools, json, maxTranscriptChars = DeepSeekPrompt.MAX_TRANSCRIPT_CHARS)
+        }
         val splitter = if (tools.isNotEmpty()) DeepSeekToolCallSplitter(json) else null
         val thinking = params.reasoningLevel != ReasoningLevel.OFF &&
             (params.model.abilities.contains(ModelAbility.REASONING) || params.model.modelId.contains("reasoner"))

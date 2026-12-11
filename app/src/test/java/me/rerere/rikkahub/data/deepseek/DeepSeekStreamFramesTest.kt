@@ -97,6 +97,21 @@ class DeepSeekStreamFramesTest {
     }
 
     @Test
+    fun `muted account is flagged as rate limited`() {
+        val failure = deepSeekNonSseMessage(
+            """{"data":{"biz_code":5,"biz_msg":"user is muted","mute_until":1796000000}}""",
+            Json,
+        )
+        assertTrue(failure?.rateLimited == true)
+    }
+
+    @Test
+    fun `plain auth error outside the stream is not rate limited`() {
+        val failure = deepSeekNonSseMessage("""{"code":40003,"msg":"invalid token"}""", Json)
+        assertFalse(failure?.rateLimited == true)
+    }
+
+    @Test
     fun `unparseable body is not turned into a message`() {
         assertNull(deepSeekNonSseMessage("<html>gateway</html>", Json))
     }

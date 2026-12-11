@@ -152,6 +152,63 @@ class DeepSeekPromptTest {
     }
 
     @Test
+    fun `total tool output for one turn is capped`() {
+        val messages = (1..4).map { index ->
+            UIMessage(
+                role = MessageRole.ASSISTANT,
+                parts = listOf(
+                    UIMessagePart.Tool(
+                        toolCallId = "c$index",
+                        toolName = "read_file",
+                        input = "{}",
+                        output = listOf(
+                            UIMessagePart.Text("r$index-" + "a".repeat(DeepSeekPrompt.MAX_TOOL_RESULT_CHARS - 4))
+                        ),
+                    )
+                ),
+            )
+        }
+        val prompt = DeepSeekPrompt.build(messages, emptyList(), json)
+        assertTrue(prompt.contains("r1-"))
+        assertTrue(prompt.contains("r3-"))
+        assertFalse(prompt.contains("r4-"))
+        assertTrue(prompt.contains("[Output omitted: the tool output budget for this turn is used up]"))
+    }
+
+    @Test
+    fun `cold prompt drops the middle of an oversized transcript`() {
+        val messages = buildList {
+            add(
+                UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Text("first task " + "x".repeat(1000))))
+            )
+            (1..30).forEach { index ->
+                add(
+                    UIMessage(
+                        role = MessageRole.USER,
+                        parts = listOf(UIMessagePart.Text("msg-${"%02d".format(index)}-" + "y".repeat(1000))),
+                    )
+                )
+            }
+        }
+        val prompt = DeepSeekPrompt.build(messages, emptyList(), json, maxTranscriptChars = 6_000)
+        assertTrue(prompt.contains("first task"))
+        assertTrue(prompt.contains("msg-30-"))
+        assertTrue(prompt.contains("[Earlier turns omitted:"))
+        assertFalse(prompt.contains("msg-05-"))
+        assertTrue(prompt.length < 12_000)
+    }
+
+    @Test
+    fun `transcript under the cap keeps every turn`() {
+        val messages = (1..5).map { index ->
+            UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Text("msg-$index body")))
+        }
+        val prompt = DeepSeekPrompt.build(messages, emptyList(), json, maxTranscriptChars = 6_000)
+        (1..5).forEach { assertTrue(prompt.contains("msg-$it body")) }
+        assertFalse(prompt.contains("[Earlier turns omitted:"))
+    }
+
+    @Test
     fun `session is reused only when the new prompt extends the sent one`() {
         val sent = DeepSeekPrompt.build(
             messages = listOf(UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Text("hi")))),

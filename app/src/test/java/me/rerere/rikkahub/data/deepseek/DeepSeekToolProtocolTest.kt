@@ -138,4 +138,80 @@ class DeepSeekToolProtocolTest {
     fun `parseBlock rejects a block without a name`() {
         assertNull(DeepSeekToolProtocol.parseBlock("""{"arguments":{}}""", json))
     }
+
+    @Test
+    fun `dsml tool_calls block with several invokes is parsed`() {
+        val splitter = DeepSeekToolCallSplitter(json)
+        val text = buildString {
+            append(splitter.push("On it.\n"))
+            append(
+                splitter.push(
+                    "<\uFF5CDSML\uFF5Ctool_calls>" +
+                        "<\uFF5CDSML\uFF5Cinvoke name=\"mcp__phone__get_weather\">" +
+                        "<\uFF5CDSML\uFF5Cparameter name=\"city\" string=\"true\">Oslo</\uFF5CDSML\uFF5Cparameter>" +
+                        "</\uFF5CDSML\uFF5Cinvoke>" +
+                        "<\uFF5CDSML\uFF5Cinvoke name=\"list_files\">" +
+                        "<\uFF5CDSML\uFF5Cparameter name=\"limit\" string=\"false\">20</\uFF5CDSML\uFF5Cparameter>" +
+                        "</\uFF5CDSML\uFF5Cinvoke>" +
+                        "</\uFF5CDSML\uFF5Ctool_calls>"
+                )
+            )
+            append(splitter.finish())
+        }
+        assertEquals("On it.\n", text)
+        assertEquals(listOf("mcp__phone__get_weather", "list_files"), splitter.toolCalls.map { it.name })
+        assertEquals("""{"city":"Oslo"}""", splitter.toolCalls[0].arguments)
+        assertEquals("""{"limit":20}""", splitter.toolCalls[1].arguments)
+    }
+
+    @Test
+    fun `ascii dsml markers are accepted too`() {
+        val splitter = DeepSeekToolCallSplitter(json)
+        splitter.push(
+            "<|DSML|function_calls><|DSML|invoke name=\"read_file\">" +
+                "<|DSML|parameter name=\"path\">a.txt</|DSML|parameter>" +
+                "</|DSML|invoke></|DSML|function_calls>"
+        )
+        splitter.finish()
+        assertEquals("read_file", splitter.toolCalls.single().name)
+        assertEquals("""{"path":"a.txt"}""", splitter.toolCalls.single().arguments)
+    }
+
+    @Test
+    fun `anthropic style function_calls block is parsed`() {
+        val splitter = DeepSeekToolCallSplitter(json)
+        splitter.push(
+            "<function_calls><invoke name=\"web_search\">" +
+                "<parameter name=\"query\">kotlin</parameter>" +
+                "<parameter name=\"max\" string=\"false\">5</parameter>" +
+                "</invoke></function_calls>"
+        )
+        splitter.finish()
+        assertEquals("web_search", splitter.toolCalls.single().name)
+        assertEquals("""{"query":"kotlin","max":5}""", splitter.toolCalls.single().arguments)
+    }
+
+    @Test
+    fun `function_call wrapper with json body is parsed`() {
+        val splitter = DeepSeekToolCallSplitter(json)
+        val text = buildString {
+            append(splitter.push("<function_"))
+            append(splitter.push("call>{\"name\":\"list_files\",\"arguments\":{}}</function_"))
+            append(splitter.push("call>"))
+            append(splitter.finish())
+        }
+        assertEquals("", text)
+        assertEquals("list_files", splitter.toolCalls.single().name)
+    }
+
+    @Test
+    fun `unterminated dsml block falls back to plain text`() {
+        val splitter = DeepSeekToolCallSplitter(json)
+        val text = buildString {
+            append(splitter.push("Try <\uFF5CDSML\uFF5Ctool_calls><\uFF5CDSML\uFF5Cinvoke name=\"x\">"))
+            append(splitter.finish())
+        }
+        assertTrue(text.startsWith("Try <\uFF5CDSML\uFF5Ctool_calls>"))
+        assertTrue(splitter.toolCalls.isEmpty())
+    }
 }

@@ -21,9 +21,14 @@ data class DeepSeekAccount(
     val enabled: Boolean = true,
     val status: DeepSeekTokenStatus = DeepSeekTokenStatus.UNKNOWN,
     val lastUsedAt: Long? = null,
+    /** 被限流后的冷却截止时间；到点前别的账号优先 */
+    val cooldownUntil: Long? = null,
 ) {
     val displayName: String
         get() = name.ifBlank { email.ifBlank { id } }
+
+    fun isCoolingDown(now: Long = System.currentTimeMillis()): Boolean =
+        cooldownUntil?.let { it > now } == true
 
     fun masked(): DeepSeekAccount = copy(token = "***")
 }
