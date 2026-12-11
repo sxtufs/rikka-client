@@ -93,7 +93,6 @@ fun ProviderConfigure(
             // These integrations use their own account stores and OAuth managers.
             is ProviderSetting.Codex -> CodexProviderConfigure(provider, onEdit)
             is ProviderSetting.Grok -> GrokProviderConfigure(provider, onEdit)
-            is ProviderSetting.DeepSeekWeb -> DeepSeekProviderConfigure(provider, onEdit)
             is ProviderSetting.GeminiOAuth -> GeminiProviderConfigure(provider, onEdit)
         }
     }
@@ -112,7 +111,6 @@ fun ProviderSetting.convertTo(type: KClass<out ProviderSetting>): ProviderSettin
         ProviderSetting.ChatGPT::class -> error("ChatGPT provider removed; use Codex")
         ProviderSetting.Codex::class,
         ProviderSetting.Grok::class,
-        ProviderSetting.DeepSeekWeb::class,
         ProviderSetting.GeminiOAuth::class -> error("OAuth providers cannot be converted to API-key providers")
         else -> error("Unsupported provider type: $type")
     }
@@ -140,7 +138,6 @@ fun ProviderSetting.convertTo(type: KClass<out ProviderSetting>): ProviderSettin
         ProviderSetting.ChatGPT::class -> error("ChatGPT provider removed; use Codex")
         ProviderSetting.Codex::class,
         ProviderSetting.Grok::class,
-        ProviderSetting.DeepSeekWeb::class,
         ProviderSetting.GeminiOAuth::class -> error("OAuth providers cannot be converted to API-key providers")
         else -> error("Unsupported provider type: $type")
     }
@@ -167,7 +164,6 @@ internal fun ProviderSetting.resetBaseUrlToDefault(): ProviderSetting = when (th
     is ProviderSetting.ChatGPT -> this
     is ProviderSetting.Codex,
     is ProviderSetting.Grok,
-    is ProviderSetting.DeepSeekWeb,
     is ProviderSetting.GeminiOAuth -> this
 }
 

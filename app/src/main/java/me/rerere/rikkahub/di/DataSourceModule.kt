@@ -31,10 +31,6 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.fts.MessageFtsManager
-import me.rerere.rikkahub.data.deepseek.DeepSeekAccountRepository
-import me.rerere.rikkahub.data.deepseek.DeepSeekCredentialStore
-import me.rerere.rikkahub.data.deepseek.DeepSeekProvider
-import me.rerere.rikkahub.data.deepseek.DeepSeekWebClient
 import me.rerere.rikkahub.data.gemini.GeminiAccountRepository
 import me.rerere.rikkahub.data.gemini.GeminiCredentialStore
 import me.rerere.rikkahub.data.gemini.GeminiOAuthManager
@@ -214,17 +210,6 @@ val dataSourceModule = module {
 
     single { GrokCredentialStore(context = get(), json = get()) }
 
-    single { DeepSeekCredentialStore(context = get(), json = get()) }
-
-    single { DeepSeekWebClient(client = get(named("deepseek")), json = get()) }
-
-    single {
-        DeepSeekAccountRepository(
-            store = get(),
-            client = get(),
-        )
-    }
-
     single {
         GrokAccountRepository(
             store = get(),
@@ -388,14 +373,6 @@ val dataSourceModule = module {
                 "gemini_oauth",
                 GeminiProvider(
                     client = get(named("gemini")),
-                    repository = get(),
-                    json = get(),
-                )
-            )
-            manager.registerProvider(
-                "deepseek_web",
-                DeepSeekProvider(
-                    client = get(),
                     repository = get(),
                     json = get(),
                 )

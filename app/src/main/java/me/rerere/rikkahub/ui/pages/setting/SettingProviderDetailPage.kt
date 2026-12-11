@@ -136,7 +136,6 @@ import me.rerere.rikkahub.ui.pages.assistant.detail.CustomBodies
 import me.rerere.rikkahub.ui.pages.assistant.detail.CustomHeaders
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderConfigure
 import me.rerere.rikkahub.ui.pages.setting.components.CodexProviderConfigure
-import me.rerere.rikkahub.ui.pages.setting.components.DeepSeekProviderConfigure
 import me.rerere.rikkahub.ui.pages.setting.components.GeminiProviderConfigure
 import me.rerere.rikkahub.ui.pages.setting.components.GrokProviderConfigure
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderConnectionTester
@@ -228,7 +227,6 @@ fun SettingProviderDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
                         provider !is ProviderSetting.Account &&
                         provider !is ProviderSetting.Codex &&
                         provider !is ProviderSetting.Grok &&
-                        provider !is ProviderSetting.DeepSeekWeb &&
                         provider !is ProviderSetting.GeminiOAuth
                     ) {
                         val shareSheetState = rememberShareSheetState()
@@ -325,14 +323,6 @@ private fun SettingProviderConfigPage(
     if (provider is ProviderSetting.GeminiOAuth) {
         var localProvider by remember(provider) { mutableStateOf(provider) }
         GeminiProviderConfigure(provider = localProvider) {
-            localProvider = it
-            onEdit(it)
-        }
-        return
-    }
-    if (provider is ProviderSetting.DeepSeekWeb) {
-        var localProvider by remember(provider) { mutableStateOf(provider) }
-        DeepSeekProviderConfigure(provider = localProvider) {
             localProvider = it
             onEdit(it)
         }

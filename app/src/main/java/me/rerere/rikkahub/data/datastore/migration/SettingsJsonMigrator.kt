@@ -76,6 +76,15 @@ object SettingsJsonMigrator {
                 root["providers"] = JsonArray(providers.map(::migrateProviderQuotaQuery))
             }
 
+            // V6: DeepSeek 网页版提供商已删除，旧备份里的条目会让整个提供商列表反序列化失败
+            (root["providers"] as? JsonArray)?.let { providers ->
+                root["providers"] = JsonArray(
+                    providers.filterNot { provider ->
+                        (provider as? JsonObject)?.get("type")?.toString()?.trim('"') == REMOVED_PROVIDER_TYPE
+                    }
+                )
+            }
+
             JsonInstant.encodeToString(JsonObject(root))
         }.onFailure {
             Log.e(TAG, "migrate: Failed to migrate settings JSON, using original", it)

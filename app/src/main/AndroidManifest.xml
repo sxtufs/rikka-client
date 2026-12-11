@@ -132,10 +132,6 @@
       </intent-filter>
     </activity>
     <activity
-      android:name=".ui.activity.DeepSeekSignInActivity"
-      android:exported="false"
-      android:configChanges="orientation|screenSize|keyboardHidden" />
-    <activity
       android:name=".ui.activity.GeminiOAuthRedirectActivity"
       android:exported="true"
       android:theme="@android:style/Theme.Translucent.NoTitleBar">

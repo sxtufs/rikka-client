@@ -496,7 +496,6 @@ private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
             ProviderSetting.Claude(),
             ProviderSetting.Codex(),
             ProviderSetting.Grok(),
-            ProviderSetting.DeepSeekWeb(),
             ProviderSetting.GeminiOAuth(),
         )
     }
@@ -573,7 +572,6 @@ private fun ProviderSetting.typeName(): String = when (this) {
     is ProviderSetting.ChatGPT -> "ChatGPT"
     is ProviderSetting.Codex -> "Codex"
     is ProviderSetting.Grok -> "Grok"
-    is ProviderSetting.DeepSeekWeb -> "DeepSeek Web"
     is ProviderSetting.GeminiOAuth -> "Gemini OAuth"
 }
 

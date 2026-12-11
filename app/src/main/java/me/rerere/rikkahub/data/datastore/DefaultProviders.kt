@@ -39,12 +39,6 @@ val DEFAULT_PROVIDERS = listOf(
         enabled = false,
         builtIn = true,
     ),
-    ProviderSetting.DeepSeekWeb(
-        id = DEFAULT_DEEPSEEK_PROVIDER_ID,
-        name = "DeepSeek Web",
-        enabled = false,
-        builtIn = true,
-    ),
     ProviderSetting.Google(
         id = Uuid.parse("6ab18148-c138-4394-a46f-1cd8c8ceaa6d"),
         name = "Gemini",
