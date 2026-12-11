@@ -27,6 +27,5 @@ class ProviderSettingOAuthTest {
         assertFalse(ProviderSetting.Types.contains(ProviderSetting.Codex::class))
         assertFalse(ProviderSetting.Types.contains(ProviderSetting.Grok::class))
         assertFalse(ProviderSetting.Types.contains(ProviderSetting.GeminiOAuth::class))
-        assertFalse(ProviderSetting.Types.contains(ProviderSetting.GeminiOAuth::class))
     }
 }

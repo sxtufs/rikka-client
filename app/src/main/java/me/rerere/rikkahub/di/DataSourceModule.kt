@@ -252,7 +252,6 @@ val dataSourceModule = module {
     single<OkHttpClient>(named("codex")) { oauthClient() }
     single<OkHttpClient>(named("grok")) { oauthClient() }
     single<OkHttpClient>(named("gemini")) { oauthClient() }
-    single<OkHttpClient>(named("deepseek")) { oauthClient() }
 
     single<OkHttpClient> {
         val settingsStore: SettingsStore = get()
