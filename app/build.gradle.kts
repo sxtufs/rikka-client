@@ -341,6 +341,9 @@ dependencies {
     implementation(libs.bettertext.latex)
     implementation(libs.bettertext.highlight)
 
+    // mcp
+    implementation(libs.mcp4k)
+
     // jmDNS (mDNS/Bonjour for .local hostname)
     implementation(libs.jmdns)
 
