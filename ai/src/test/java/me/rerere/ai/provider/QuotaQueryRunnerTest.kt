@@ -119,6 +119,8 @@ class QuotaQueryRunnerTest {
     fun `supportsQuota follows the query switch`() {
         assertFalse(ProviderSetting.OpenAI().supportsQuota)
         assertTrue(ProviderSetting.OpenAI(quotaQuery = QuotaQuery(enabled = true)).supportsQuota)
+        assertFalse(ProviderSetting.Grok().supportsQuota)
+        assertTrue(ProviderSetting.Grok(credential = OAuthCredential(accessToken = "a")).supportsQuota)
     }
 
     @Test

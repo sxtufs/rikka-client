@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.LinkAnnotation
@@ -76,6 +77,7 @@ import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.MusicNote03
 import me.rerere.hugeicons.stroke.Video01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.ChainOfThoughtStyle
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantAffectScope
@@ -110,6 +112,7 @@ fun ChatMessage(
     loading: Boolean = false,
     model: Model? = null,
     assistant: Assistant? = null,
+    firstMessage: Boolean = false,
     lastMessage: Boolean = false,
     onFork: () -> Unit,
     onRegenerate: () -> Unit,
@@ -123,11 +126,13 @@ fun ChatMessage(
     onClearTranslation: (UIMessage) -> Unit = {},
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
+    onQuote: ((String) -> Unit)? = null,
 ) {
     val message = node.messages[node.selectIndex]
     if (message.isContextCheckpoint) {
         ChatMessageContextCheckpoint(
             message = message,
+            hasEarlierMessages = !firstMessage,
             onEdit = onEdit,
             onDelete = onDelete,
             modifier = modifier,
@@ -184,21 +189,26 @@ fun ChatMessage(
                 )
             }
         }
+        val workspaceId = assistant?.workspaceId?.toString()
         CompositionLocalProvider(
             LocalTextStyle provides textStyle,
-            LocalWorkspaceId provides assistant?.workspaceId?.toString(),
+            LocalWorkspaceId provides workspaceId,
+            LocalUriHandler provides rememberWorkspaceUriHandler(workspaceId),
         ) {
-            MessagePartsBlock(
-                assistant = assistant,
-                role = message.role,
-                parts = message.parts,
-                annotations = message.annotations,
-                loading = loading,
-                model = model,
-                onToolApproval = onToolApproval,
-                onToolAnswer = onToolAnswer,
-                onUserMessageClick = if (message.role == MessageRole.USER) onEdit else null,
-            )
+            val partsBlock = @Composable {
+                MessagePartsBlock(
+                    assistant = assistant,
+                    role = message.role,
+                    parts = message.parts,
+                    annotations = message.annotations,
+                    loading = loading,
+                    model = model,
+                    onToolApproval = onToolApproval,
+                    onToolAnswer = onToolAnswer,
+                    onUserMessageClick = if (message.role == MessageRole.USER) onEdit else null,
+                )
+            }
+            if (onQuote != null) QuotableContent(onQuote = onQuote, content = partsBlock) else partsBlock()
 
             message.translation?.let { translation ->
                 CollapsibleTranslationText(
@@ -354,16 +364,26 @@ private fun MessagePartsBlock(
                     val isReasoningOnlyBlock = block.steps.fastAll { it is ThinkingStep.ReasoningStep }
                     // 等待审批的工具不能折叠起来，否则用户看不到审批按钮，这一轮会一直卡在等待审批
                     val firstPendingIndex = block.steps.indexOfFirst { it is ThinkingStep.ToolStep && it.tool.isPending }
-                    val collapsedVisibleCount = if (firstPendingIndex == -1) {
-                        COLLAPSED_VISIBLE_STEPS
-                    } else {
-                        maxOf(COLLAPSED_VISIBLE_STEPS, block.steps.size - firstPendingIndex)
+                    val pendingStepCount = if (firstPendingIndex == -1) 0 else block.steps.size - firstPendingIndex
+                    val chainOfThoughtStyle = settings.displaySetting.chainOfThoughtStyle
+                    // 只有一个步骤时摘要和步骤本身说的是同一件事，直接显示步骤，省得点两次
+                    val isSingleStep = block.steps.size == 1
+                    // 文本样式默认整组收成一行摘要，只露出等待审批的步骤
+                    val collapsedVisibleCount = when (chainOfThoughtStyle) {
+                        ChainOfThoughtStyle.CARD -> maxOf(COLLAPSED_VISIBLE_STEPS, pendingStepCount)
+                        ChainOfThoughtStyle.TEXT -> if (isSingleStep) 1 else pendingStepCount
                     }
                     ChainOfThought(
                         modifier = Modifier.animateContentSize(),
                         steps = block.steps,
                         collapsedVisibleCount = collapsedVisibleCount,
                         collapsedAdaptiveWidth = isReasoningOnlyBlock,
+                        style = chainOfThoughtStyle,
+                        collapsedSummary = if (isSingleStep) {
+                            null
+                        } else {
+                            { ThinkingStepsSummary(steps = block.steps, loading = loading, assistant = assistant) }
+                        },
                         cardColors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
                         ),
@@ -456,7 +476,9 @@ private fun MessagePartsBlock(
                                                 ChatMessageBubble(
                                                     role = role,
                                                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
-                                                    modifier = Modifier.animateContentSize(),
+                                                    modifier = Modifier
+                                                        .then(if (splitByParagraph) Modifier.quotableParagraph(paragraph) else Modifier)
+                                                        .animateContentSize(),
                                                 ) {
                                                     MarkdownBlock(
                                                         content = paragraph,

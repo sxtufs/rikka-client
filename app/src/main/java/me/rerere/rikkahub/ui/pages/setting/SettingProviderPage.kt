@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -28,6 +29,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemDefaults
@@ -83,6 +85,8 @@ import me.rerere.hugeicons.stroke.Search01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ui.QRCodeScannerDialog
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.datastore.ProviderCategory
+import me.rerere.rikkahub.data.datastore.category
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.Tag
@@ -104,6 +108,8 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
     val navController = LocalNavController.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var searchQuery by remember { mutableStateOf("") }
+    // null 表示全部；进详情页再返回时保留筛选
+    var selectedCategory by rememberSaveable { mutableStateOf<ProviderCategory?>(null) }
     val lazyListState = rememberLazyListState()
     var providerToDelete by remember { mutableStateOf<ProviderSetting?>(null) }
     val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
@@ -113,16 +119,23 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
         vm.updateSettings { it.copy(providers = newProviders) }
     }
 
-    val filteredProviders = remember(settings.providers, searchQuery) {
-        val visibleProviders = settings.providers.filterNot { it is ProviderSetting.ChatGPT }
-        if (searchQuery.isBlank()) {
-            visibleProviders
-        } else {
-            visibleProviders.filter { provider ->
-                provider.name.contains(searchQuery, ignoreCase = true)
-            }
+    val visibleProviders = remember(settings.providers) {
+        settings.providers.filterNot { it is ProviderSetting.ChatGPT }
+    }
+    val availableCategories = remember(visibleProviders) {
+        val present = visibleProviders.map { it.category }.toSet()
+        ProviderCategory.entries.filter { it in present }
+    }
+    // 该类别的最后一个提供商被删掉后回到全部
+    val activeCategory = selectedCategory?.takeIf { it in availableCategories }
+    val filteredProviders = remember(visibleProviders, searchQuery, activeCategory) {
+        visibleProviders.filter { provider ->
+            (activeCategory == null || provider.category == activeCategory) &&
+                (searchQuery.isBlank() || provider.name.contains(searchQuery, ignoreCase = true))
         }
     }
+    // 拖动按完整列表的下标写回，列表被过滤时下标对不上
+    val canReorder = searchQuery.isBlank() && activeCategory == null
 
     // 设置是异步写入的，等新提供商真正出现在列表里再滚过去；新建时会跳详情页，所以要能跨页面保存
     var pendingScrollId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -136,8 +149,9 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
     }
 
     fun addProvider(provider: ProviderSetting) {
-        // 搜索词可能把新提供商过滤掉
+        // 搜索词和类别都可能把新提供商过滤掉
         searchQuery = ""
+        selectedCategory = null
         pendingScrollId = provider.id.toString()
         vm.updateSettings { latest ->
             latest.copy(providers = listOf(provider) + latest.providers)
@@ -202,6 +216,11 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                 ),
             )
 
+            ProviderCategoryFilter(
+                categories = availableCategories,
+                selected = activeCategory,
+                onSelect = { selectedCategory = it },
+            )
 
             LazyColumn(
                 modifier = Modifier
@@ -221,7 +240,8 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                         ProviderItem(
                             modifier = Modifier
                                 .scale(if (isDragging) 0.95f else 1f)
-                                .fillMaxWidth(),
+                                .fillMaxWidth()
+                                .then(longPressReorder(isDragging, enabled = canReorder)),
                             provider = provider,
                             dragHandle = {
                                 val haptic = LocalHapticFeedback.current

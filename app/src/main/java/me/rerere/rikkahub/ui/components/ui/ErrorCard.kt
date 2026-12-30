@@ -115,9 +115,11 @@ fun ErrorCard(
     val linkColor = MaterialTheme.colorScheme.primary
 
     // 5 秒后自动消失
-    LaunchedEffect(error.id) {
-        delay(5000)
-        onDismiss()
+    if (error.autoDismiss) {
+        LaunchedEffect(error.id) {
+            delay(5000)
+            onDismiss()
+        }
     }
 
     Surface(
@@ -192,7 +194,7 @@ fun ErrorCard(
             ) {
                 Icon(
                     imageVector = HugeIcons.Copy01,
-                    contentDescription = "Copy error message",
+                    contentDescription = stringResource(R.string.error_card_copy_message),
                     tint = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier.size(18.dp),
                 )

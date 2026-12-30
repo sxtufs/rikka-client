@@ -16,14 +16,16 @@ fun navigateToChatPage(
     initText: String? = null,
     initFiles: List<Uri> = emptyList(),
     nodeId: Uuid? = null,
+    assistantId: Uuid? = null,
 ) {
     Log.i(TAG, "navigateToChatPage: navigate to $chatId")
-    navigator.clearAndNavigate(
+    navigator.navigateToChat(
         Screen.Chat(
             id = chatId.toString(),
             text = initText,
             files = initFiles.map { it.toString() },
             nodeId = nodeId?.toString(),
+            assistantId = assistantId?.toString(),
         )
     )
 }
@@ -44,20 +46,6 @@ private val ALLOWED_MIME_TYPES = setOf(
     "application/epub+zip"
 )
 
-private val ALLOWED_FILE_EXTENSIONS = setOf(
-    "txt", "md", "csv", "json", "js", "jsx", "mjs", "cjs",
-    "html", "css", "vue", "svelte", "xml", "agc",
-    "py", "rb", "lua", "sql", "java", "kt", "ts", "tsx",
-    "dart", "php", "swift", "go",
-    "bat", "cmd", "ps1", "psm1", "sh", "bash", "zsh", "fish",
-    "c", "h", "cpp", "cc", "cxx", "hpp", "hh", "hxx",
-    "rs", "cs", "markdown", "mdx",
-    "toml", "ini", "env", "gradle", "kts", "properties",
-    "proto", "graphql", "gql", "yml", "yaml"
-)
-
-fun isAllowedFileType(fileName: String, mime: String): Boolean {
-    if (mime in ALLOWED_MIME_TYPES || mime.startsWith("text/")) return true
-    val extension = fileName.substringAfterLast('.', "").lowercase()
-    return extension in ALLOWED_FILE_EXTENSIONS
-}
+/** 文档格式按 MIME 放行；其他文件的 MIME 和扩展名都不可靠，看内容是不是文本 */
+fun isAllowedFileType(mime: String, isText: () -> Boolean): Boolean =
+    mime in ALLOWED_MIME_TYPES || mime.startsWith("text/") || isText()

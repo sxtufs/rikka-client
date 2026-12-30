@@ -67,7 +67,7 @@ val ProviderSetting.supportsQuota: Boolean
     get() = when (this) {
         is ProviderSetting.ApiKey -> quotaQuery.enabled
         is ProviderSetting.Codex -> false
-        is ProviderSetting.Grok -> true
+        is ProviderSetting.Grok -> credential != null
         is ProviderSetting.GeminiOAuth -> false
         else -> false
     }
