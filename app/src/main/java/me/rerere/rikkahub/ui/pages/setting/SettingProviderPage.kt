@@ -310,6 +310,41 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
 }
 
 @Composable
+private fun ProviderCategoryFilter(
+    categories: List<ProviderCategory>,
+    selected: ProviderCategory?,
+    onSelect: (ProviderCategory?) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        (listOf(null) + categories).forEach { category ->
+            FilterChip(
+                selected = category == selected,
+                onClick = { onSelect(category) },
+                label = { Text(category.label()) },
+                shape = CircleShape,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProviderCategory?.label(): String = stringResource(
+    when (this) {
+        null -> R.string.setting_provider_page_category_all
+        ProviderCategory.OFFICIAL -> R.string.setting_provider_page_category_official
+        ProviderCategory.AGGREGATOR -> R.string.setting_provider_page_category_aggregator
+        ProviderCategory.THIRD_PARTY -> R.string.setting_provider_page_category_third_party
+        ProviderCategory.CUSTOM -> R.string.setting_provider_page_category_custom
+    }
+)
+
+@Composable
 private fun ImportProviderButton(
     onAdd: (ProviderSetting) -> Unit
 ) {

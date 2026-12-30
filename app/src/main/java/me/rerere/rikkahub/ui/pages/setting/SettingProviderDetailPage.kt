@@ -961,13 +961,6 @@ private fun ModelPicker(
                         style = MaterialTheme.typography.titleMedium
                     )
 
-                    IconButton(
-                        onClick = onRefresh,
-                        enabled = !remoteModels.loading,
-                    ) {
-                        Icon(HugeIcons.Refresh01, contentDescription = stringResource(R.string.refresh))
-                    }
-
                     val unselectedCount = filteredModels.count { model ->
                         selectedModels.none { it.modelId == model.modelId }
                     }
