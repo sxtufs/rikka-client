@@ -12,8 +12,6 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.utils.UiState
-import me.rerere.rikkahub.utils.UpdateChecker
-import me.rerere.rikkahub.utils.UpdateInfo
 
 class ProfileVM(
     private val settingsStore: SettingsStore,
