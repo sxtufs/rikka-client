@@ -675,7 +675,7 @@ private fun ModelSettingsForm(
                             )
 
                             ModelContextLengthSelector(
-                                contextLength = model.contextLength,
+                                contextLength = model.contextLength ?: 1_000_000,
                                 onUpdateContextLength = {
                                     onModelChange(model.copy(contextLength = it))
                                 }

@@ -46,6 +46,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Connect
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.ui.components.ai.ModelSelector
 import me.rerere.rikkahub.ui.theme.extendColors
 import me.rerere.rikkahub.utils.UiState
@@ -225,6 +226,172 @@ fun ProviderConnectionTester(
             }
         )
     }
+}
+
+@Composable
+fun ProviderConnectionTestDialog(
+    internalProvider: ProviderSetting,
+    onDismissRequest: () -> Unit,
+) {
+    val providerManager = koinInject<ProviderManager>()
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    var model by remember(internalProvider) {
+        mutableStateOf(internalProvider.models.firstOrNull { it.type == ModelType.CHAT })
+    }
+    var nonStreamingState: UiState<String> by remember { mutableStateOf(UiState.Idle) }
+    var streamingState: UiState<String> by remember { mutableStateOf(UiState.Idle) }
+    var toolsState: UiState<String> by remember { mutableStateOf(UiState.Idle) }
+    var streamingText by remember { mutableStateOf("") }
+
+    fun resetStates() {
+        nonStreamingState = UiState.Idle
+        streamingState = UiState.Idle
+        toolsState = UiState.Idle
+        streamingText = ""
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        title = { Text(stringResource(R.string.setting_provider_page_test_connection)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ModelSelector(
+                    modelId = model?.id,
+                    providers = listOf(internalProvider),
+                    type = ModelType.CHAT,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    model = it
+                }
+
+                TestResultItem(
+                    label = stringResource(R.string.setting_provider_page_test_non_streaming),
+                    state = nonStreamingState,
+                    resultText = (nonStreamingState as? UiState.Success)?.data ?: "",
+                )
+                TestResultItem(
+                    label = stringResource(R.string.setting_provider_page_test_streaming),
+                    state = streamingState,
+                    resultText = streamingText,
+                )
+                TestResultItem(
+                    label = stringResource(R.string.setting_provider_page_test_tool_call),
+                    state = toolsState,
+                    resultText = (toolsState as? UiState.Success)?.data ?: "",
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismissRequest) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val testModel = model ?: return@TextButton
+                    val providerSetting = testModel.findProvider(listOf(internalProvider)) ?: internalProvider
+                    val provider = providerManager.getProviderByType(providerSetting)
+                    resetStates()
+                    scope.launch {
+                        launch {
+                            runCatching {
+                                nonStreamingState = UiState.Loading
+                                val result = provider.generateText(
+                                    providerSetting = providerSetting,
+                                    messages = listOf(
+                                        UIMessage.system("You are a helpful assistant"),
+                                        UIMessage.user("hello"),
+                                    ),
+                                    params = TextGenerationParams(
+                                        model = testModel,
+                                        customHeaders = testModel.customHeaders,
+                                        customBody = testModel.customBodies,
+                                        reasoningLevel = ReasoningLevel.AUTO,
+                                    ),
+                                )
+                                val text = result.message.parts
+                                    .filterIsInstance<UIMessagePart.Text>()
+                                    .joinToString("") { it.text }
+                                nonStreamingState = UiState.Success(text)
+                            }.onFailure { nonStreamingState = UiState.Error(it) }
+                        }
+                        launch {
+                            runCatching {
+                                streamingState = UiState.Loading
+                                val flow = provider.streamText(
+                                    providerSetting = providerSetting,
+                                    messages = listOf(
+                                        UIMessage.system("You are a helpful assistant"),
+                                        UIMessage.user("hello"),
+                                    ),
+                                    params = TextGenerationParams(
+                                        model = testModel,
+                                        customHeaders = testModel.customHeaders,
+                                        customBody = testModel.customBodies,
+                                        reasoningLevel = ReasoningLevel.AUTO,
+                                    ),
+                                )
+                                flow.collect { chunk ->
+                                    if (chunk is StreamChunk.TextDelta) {
+                                        streamingText += chunk.text
+                                    }
+                                }
+                                streamingState = UiState.Success("")
+                            }.onFailure { streamingState = UiState.Error(it) }
+                        }
+                        launch {
+                            runCatching {
+                                toolsState = UiState.Loading
+                                val testTool = Tool(
+                                    name = "get_current_time",
+                                    description = "Get the current date and time.",
+                                    execute = { emptyList() },
+                                )
+                                val result = provider.generateText(
+                                    providerSetting = providerSetting,
+                                    messages = listOf(
+                                        UIMessage.system("You are a helpful assistant"),
+                                        UIMessage.user("Use the get_current_time tool."),
+                                    ),
+                                    params = TextGenerationParams(
+                                        model = testModel,
+                                        tools = listOf(testTool),
+                                        customHeaders = testModel.customHeaders,
+                                        customBody = testModel.customBodies,
+                                        reasoningLevel = ReasoningLevel.AUTO,
+                                    ),
+                                )
+                                val toolCall = result.message.parts
+                                    .filterIsInstance<UIMessagePart.Tool>()
+                                    .firstOrNull()
+                                val resultText = if (toolCall != null) {
+                                    context.getString(
+                                        R.string.setting_provider_page_test_tool_called,
+                                        toolCall.toolName,
+                                        toolCall.input,
+                                    )
+                                } else {
+                                    val text = result.message.parts
+                                        .filterIsInstance<UIMessagePart.Text>()
+                                        .joinToString("") { it.text }
+                                    context.getString(
+                                        R.string.setting_provider_page_test_tool_not_called,
+                                        text,
+                                    )
+                                }
+                                toolsState = UiState.Success(resultText)
+                            }.onFailure { toolsState = UiState.Error(it) }
+                        }
+                    }
+                },
+            ) {
+                Text(stringResource(R.string.setting_provider_page_test))
+            }
+        },
+    )
 }
 
 @Composable
