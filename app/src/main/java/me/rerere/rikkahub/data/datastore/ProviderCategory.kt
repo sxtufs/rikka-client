@@ -25,6 +25,9 @@ private val BUILT_IN_PROVIDER_CATEGORIES: Map<Uuid, ProviderCategory> = buildMap
     register(
         ProviderCategory.OFFICIAL,
         Uuid.parse("1eeea727-9ee5-4cae-93e6-6fb01a4d051e"), // OpenAI
+        DEFAULT_CODEX_PROVIDER_ID,
+        DEFAULT_GROK_PROVIDER_ID,
+        DEFAULT_GEMINI_OAUTH_PROVIDER_ID,
         Uuid.parse("6ab18148-c138-4394-a46f-1cd8c8ceaa6d"), // Gemini
         DEEPSEEK_PROVIDER_ID,
         Uuid.parse("d6c4d8c6-3f62-4ca9-a6f3-7ade6b15ecc3"), // 月之暗面
