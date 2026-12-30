@@ -19,7 +19,7 @@ jobs:
       contents: write   # 创建 Release 需要写权限
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       # tag 必须和 versionName 一致，避免打错 tag 发出版本号对不上的包
       - name: Check version
@@ -35,7 +35,7 @@ jobs:
 
       # 与 Android Studio 自带的 JetBrains Runtime 21 保持一致
       - name: Set up JDK
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'jetbrains'
           java-version: '21'
@@ -50,7 +50,7 @@ jobs:
           version: 11
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: pnpm
