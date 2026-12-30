@@ -138,6 +138,9 @@ import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.hooks.useEditState
 import me.rerere.rikkahub.ui.pages.assistant.detail.CustomBodies
 import me.rerere.rikkahub.ui.pages.assistant.detail.CustomHeaders
+import me.rerere.rikkahub.ui.pages.setting.components.CodexProviderConfigure
+import me.rerere.rikkahub.ui.pages.setting.components.GeminiProviderConfigure
+import me.rerere.rikkahub.ui.pages.setting.components.GrokProviderConfigure
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderConfigure
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderConnectionTestDialog
 import me.rerere.rikkahub.ui.pages.setting.components.SettingProviderQuotaQuery
@@ -300,6 +303,31 @@ private fun SettingProviderConfigPage(
     onEdit: (ProviderSetting) -> Unit,
     onDelete: () -> Unit
 ) {
+    if (provider is ProviderSetting.Codex) {
+        var localProvider by remember(provider) { mutableStateOf(provider) }
+        CodexProviderConfigure(provider = localProvider) {
+            localProvider = it
+            onEdit(it)
+        }
+        return
+    }
+    if (provider is ProviderSetting.Grok) {
+        var localProvider by remember(provider) { mutableStateOf(provider) }
+        GrokProviderConfigure(provider = localProvider) {
+            localProvider = it
+            onEdit(it)
+        }
+        return
+    }
+    if (provider is ProviderSetting.GeminiOAuth) {
+        var localProvider by remember(provider) { mutableStateOf(provider) }
+        GeminiProviderConfigure(provider = localProvider) {
+            localProvider = it
+            onEdit(it)
+        }
+        return
+    }
+
     var internalProvider by remember(provider) { mutableStateOf(provider) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showTestDialog by remember { mutableStateOf(false) }
