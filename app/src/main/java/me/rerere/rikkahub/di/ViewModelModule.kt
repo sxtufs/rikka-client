@@ -49,7 +49,7 @@ val viewModelModule = module {
     }
     viewModelOf(::ChatDrawerVM)
     viewModelOf(::HomeVM)
-    viewModelOf(::ProfileVM)
+    viewModel { ProfileVM(settingsStore = get(), filesManager = get()) }
     viewModelOf(::SettingVM)
     viewModelOf(::DebugVM)
     viewModelOf(::HistoryVM)
