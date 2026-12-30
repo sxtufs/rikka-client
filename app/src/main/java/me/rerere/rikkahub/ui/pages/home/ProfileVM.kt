@@ -18,10 +18,7 @@ import me.rerere.rikkahub.utils.UpdateInfo
 class ProfileVM(
     private val settingsStore: SettingsStore,
     private val filesManager: FilesManager,
-    updateChecker: UpdateChecker,
 ) : ViewModel() {
-    val updateState: StateFlow<UiState<UpdateInfo>> = updateChecker.visibleUpdateState(settingsStore.settingsFlow)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UiState.Loading)
 
     fun updateDisplaySetting(transform: (DisplaySetting) -> DisplaySetting) {
         viewModelScope.launch {

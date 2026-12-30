@@ -52,7 +52,7 @@ private val BUILT_IN_PROVIDER_CATEGORIES: Map<Uuid, ProviderCategory> = buildMap
         Uuid.parse("3de58b04-7ac6-4f25-8880-2e2638aeb1d6"), // STA1N API
         Uuid.parse("66b91691-6ea3-43d5-9cbf-256adf719206"), // 小力孩文游AI
         Uuid.parse("228e2443-f3bb-4222-970c-2c800aff514d"), // 钠API
-        SEAN_AI_PROVIDER_ID,
+        Uuid.parse("d8a0f36a-4b57-4d6d-9952-cf63bd2fc4e7"), // Sean AI
         Uuid.parse("12570f38-c170-4ef6-b92c-d02f5646902a"), // 砂糖酒馆
     )
 }
