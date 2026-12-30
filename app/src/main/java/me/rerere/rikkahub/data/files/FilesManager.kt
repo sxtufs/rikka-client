@@ -30,6 +30,7 @@ class FilesManager(
     private val context: Context,
     private val repository: FilesRepository,
     private val appScope: AppScope,
+    private val documentReader: DocumentReader,
 ) {
     companion object {
         private const val TAG = "FilesManager"
@@ -189,9 +190,8 @@ class FilesManager(
                                 val urls = createChatFilesByByteArrays(listOf(byteArray))
                                 Log.i(
                                     TAG,
-                                    "convertBase64ImagePartToLocalFile: convert base64 img to ${urls.joinToString(
-                                        ", "
-                                    )}"
+                                    "convertBase64ImagePartToLocalFile: convert base64 img to " +
+                                        urls.joinToString(", ")
                                 )
                                 part.copy(
                                     url = urls.first().toString(),
@@ -209,13 +209,14 @@ class FilesManager(
 
     fun deleteChatFiles(uris: List<Uri>) {
         val relativePaths = mutableSetOf<String>()
-        uris.filter { it.toString().startsWith("file:") }.forEach { uri ->
-            val file = uri.toFile()
+        val files = uris.filter { it.toString().startsWith("file:") }.map { it.toFile() }
+        files.forEach { file ->
             getRelativePathInFilesDir(file)?.let { relativePaths.add(it) }
             if (file.exists()) {
                 file.delete()
             }
         }
+        documentReader.forget(files)
         if (relativePaths.isNotEmpty()) {
             appScope.launch(Dispatchers.IO) {
                 relativePaths.forEach { path ->
@@ -378,7 +379,9 @@ class FilesManager(
     suspend fun delete(id: Long, deleteFromDisk: Boolean = true): Boolean = withContext(Dispatchers.IO) {
         val entity = repository.getById(id) ?: return@withContext false
         if (deleteFromDisk) {
-            runCatching { getFile(entity).delete() }
+            val file = getFile(entity)
+            runCatching { file.delete() }
+            documentReader.forget(listOf(file))
         }
         repository.deleteById(id) > 0
     }
@@ -396,6 +399,7 @@ class FilesManager(
                 allDeletedFromDisk = false
             }
         }
+        documentReader.forget(entries.orEmpty().toList())
 
         if (allDeletedFromDisk) {
             repository.deleteByFolder(folder)
@@ -415,22 +419,22 @@ class FilesManager(
         cutoffMillis: Long,
     ): Boolean = withContext(Dispatchers.IO) {
         var allDeleted = true
-        repository.listByFolder(folder).first()
-            .filter { it.createdAt < cutoffMillis }
-            .forEach { entity ->
-                val file = getFile(entity)
-                val deletedFromDisk = !file.exists() || runCatching {
-                    file.deleteRecursively()
-                }.getOrDefault(false)
+        val expired = repository.listByFolder(folder).first().filter { it.createdAt < cutoffMillis }
+        expired.forEach { entity ->
+            val file = getFile(entity)
+            val deletedFromDisk = !file.exists() || runCatching {
+                file.deleteRecursively()
+            }.getOrDefault(false)
 
-                if (deletedFromDisk) {
-                    if (repository.deleteById(entity.id) == 0) {
-                        allDeleted = false
-                    }
-                } else {
+            if (deletedFromDisk) {
+                if (repository.deleteById(entity.id) == 0) {
                     allDeleted = false
                 }
+            } else {
+                allDeleted = false
             }
+        }
+        documentReader.forget(expired.map { getFile(it) })
         allDeleted
     }
 
@@ -506,6 +510,11 @@ class FilesManager(
 
     fun getFileMimeType(uri: Uri): String? =
         FileUtils.getFileMimeType(context, uri)
+
+    /** 内容是不是文本；打不开时返回 true，让后面复制文件时报读取失败，而不是说类型不支持 */
+    fun isTextContent(uri: Uri): Boolean = runCatching {
+        context.contentResolver.openInputStream(uri)!!.use { detectTextCharset(it) != null }
+    }.getOrDefault(true)
 
     private fun guessMimeType(file: File, fileName: String): String =
         FileUtils.guessMimeType(file, fileName)
