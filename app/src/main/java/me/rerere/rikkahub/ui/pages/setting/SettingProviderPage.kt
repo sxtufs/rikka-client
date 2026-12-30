@@ -87,7 +87,6 @@ import me.rerere.rikkahub.ui.components.ui.QRCodeScannerDialog
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.ProviderCategory
 import me.rerere.rikkahub.data.datastore.category
-import me.rerere.rikkahub.ui.modifier.longPressReorder
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.Tag
@@ -241,8 +240,7 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                         ProviderItem(
                             modifier = Modifier
                                 .scale(if (isDragging) 0.95f else 1f)
-                                .fillMaxWidth()
-                                .then(longPressReorder(isDragging, enabled = canReorder)),
+                                .fillMaxWidth(),
                             provider = provider,
                             dragHandle = {
                                 val haptic = LocalHapticFeedback.current
